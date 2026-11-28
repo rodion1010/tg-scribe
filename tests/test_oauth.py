@@ -70,7 +70,7 @@ def test_registration_is_capped(conf, monkeypatch):
         asyncio.run(p.register_client(OAuthClientInformationFull(client_id=f"c{i}", redirect_uris=["https://a.example/cb"])))
         if i == 0:
             with oauth.state(write=True) as s:
-                p.issue(s, "c0")  # a client that holds a token is kept
+                p.issue(s, "c0", [])  # a client that holds a token is kept
     with oauth.state() as s:
         assert sorted(s["clients"]) == ["c0", "c3"]
     assert asyncio.run(p.get_client("c3")).client_id == "c3" and asyncio.run(p.get_client("c1")) is None
@@ -119,10 +119,10 @@ def live(conf):
     server.build()  # back to local mode for the other tests
 
 
-def register(url, name="Claude"):
+def register(url, name="Claude", scope=None):
     status, _, body = call("POST", f"{url}/register", {
         "redirect_uris": ["http://localhost:9/cb"], "client_name": name, "token_endpoint_auth_method": "none",
-        "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"]}, as_json=True)
+        "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"], **({"scope": scope} if scope else {})}, as_json=True)
     assert status == 201, body
     return json.loads(body)["client_id"]
 
@@ -132,9 +132,9 @@ def pkce():
     return verifier, base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
 
 
-def authorize(url, client_id, challenge, resource=None):
+def authorize(url, client_id, challenge, resource=None, scope=None):
     q = {"response_type": "code", "client_id": client_id, "redirect_uri": "http://localhost:9/cb", "state": "xyz",
-         "code_challenge": challenge, "code_challenge_method": "S256", "resource": resource or f"{url}/mcp"}
+         "code_challenge": challenge, "code_challenge_method": "S256", "resource": resource or f"{url}/mcp", **({"scope": scope} if scope else {})}
     status, headers, _ = call("GET", f"{url}/authorize?{urlencode(q)}")
     assert status == 302
     return headers["Location"]
@@ -276,3 +276,32 @@ def test_parallel_refresh_wins_once(live):
     assert sorted(results)[0] == 200 and results.count(200) == 1
     with oauth.state() as s:
         assert len(s["refresh"]) == 1  # only the winner's refresh token is left
+
+
+def test_refresh_keeps_granted_scopes(live):
+    """A client that repeats its scope on refresh must not be told the scope was never granted."""
+    url, _ = live
+    cid = register(url, scope="tg")
+    verifier, challenge = pkce()
+    req = parse_qs(urlparse(authorize(url, cid, challenge, scope="tg")).query)["req"][0]
+    _, headers, _ = call("POST", f"{url}/login", {"req": req, "password": PASSWORD})
+    code = parse_qs(urlparse(headers["Location"]).query)["code"][0]
+    status, first = token(url, grant_type="authorization_code", code=code, redirect_uri="http://localhost:9/cb", client_id=cid,
+                          code_verifier=verifier)
+    assert status == 200 and first["scope"] == "tg"
+    status, second = token(url, grant_type="refresh_token", refresh_token=first["refresh_token"], client_id=cid, scope="tg")
+    assert status == 200 and second["scope"] == "tg"
+    assert mcp_status(url, second["access_token"]) == 200
+
+
+def test_waiting_logins_are_capped(conf, monkeypatch):
+    from mcp.server.auth.provider import AuthorizationParams
+    from mcp.shared.auth import OAuthClientInformationFull
+
+    monkeypatch.setattr(oauth, "MAX_PENDING", 3)
+    p = oauth.Provider("https://tg.example.com", oauth.hash_password(PASSWORD))
+    info = OAuthClientInformationFull(client_id="c", redirect_uris=["https://a.example/cb"])
+    params = AuthorizationParams(state=None, scopes=None, code_challenge="x" * 43, redirect_uri="https://a.example/cb",
+                                 redirect_uri_provided_explicitly=True)
+    reqs = [parse_qs(urlparse(asyncio.run(p.authorize(info, params))).query)["req"][0] for _ in range(5)]
+    assert list(p.pending) == reqs[2:]  # the newest stay, the oldest are pushed out

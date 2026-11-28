@@ -97,6 +97,8 @@ def read_archive(root: Path, path: str, offset: int = 0) -> str:
         return str(e)
     if not f.is_file():
         return f"{path}: нет такого файла"
+    if f.suffix not in (".md", ".txt"):  # media/ holds downloaded files, often binary
+        return f"{path}: не текст архива; текст файла — read_files, затем text/<id>.txt"
     text = f.read_text(encoding="utf-8")
     offset = max(0, offset)
     end = min(offset + READ_CHARS, len(text))

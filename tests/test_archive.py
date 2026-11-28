@@ -570,3 +570,11 @@ def test_linux_doc_and_rtf():
     with pytest.raises(Unreadable):
         extract_text("a.rtf", b"not an rtf")
     assert extract_text("a.doc", "просто текст".encode())[0] == ["просто текст"]
+
+
+def test_archive_read_refuses_binary(tmp_path):
+    from tgc.archive import read_archive
+
+    (tmp_path / "Иван__1" / "media").mkdir(parents=True)
+    (tmp_path / "Иван__1" / "media" / "8_отчёт.pdf").write_bytes(b"%PDF-1.4 \xff\xfe binary")
+    assert "не текст архива" in read_archive(tmp_path, "Иван__1/media/8_отчёт.pdf")

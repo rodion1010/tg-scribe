@@ -254,7 +254,11 @@ async def fetch_media(chat: str, ids: list[int], topic: str | None = None) -> st
                 big = "на сервере недоступен" if HTTP else "не скачан: это делает fetch_large_file"
                 out.append(f"#{msg_id}: {size_str(msg.file.size)}, больше 50 МБ, {big}")
                 continue
-            path = Path(await client.download_media(msg, file=str(media_file(media, msg))))
+            got = await client.download_media(msg, file=str(media_file(media, msg)))
+            if not got:  # Telethon returns None when there was nothing to download: the other ids still count
+                out.append(f"#{msg_id}: не скачан, Telegram не отдал файл")
+                continue
+            path = Path(got)
             files.append((msg_id, path))
             out.append(f"#{msg_id}: {path.relative_to(ARCHIVE) if HTTP else path}")
     if not HTTP:

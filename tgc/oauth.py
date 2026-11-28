@@ -35,6 +35,7 @@ CODE_TTL = 300
 LOGIN_TTL = 300
 MAX_FAILS = 5
 LOCKOUT_S = 900
+MAX_PENDING = 100  # /authorize is open to anyone: waiting logins past this push out the oldest
 MAX_CLIENTS = 50  # registration is open to anyone: past this, clients that hold no token are dropped, oldest first
 
 
@@ -163,6 +164,8 @@ class Provider:
             raise AuthorizeError("invalid_target", f"этот сервер выдаёт доступ только к {self.resource}")
         now = time.time()
         self.pending = {k: v for k, v in self.pending.items() if v[2] > now}
+        while len(self.pending) >= MAX_PENDING:
+            self.pending.pop(next(iter(self.pending)))  # dicts keep insertion order: the oldest goes first
         req = secrets.token_urlsafe(32)
         self.pending[req] = (client_info, params, now + LOGIN_TTL)
         return f"{self.url}/login?req={req}"
@@ -203,20 +206,22 @@ class Provider:
         if self.codes.pop(authorization_code.code, None) is None:  # single use, even if two exchanges race
             raise TokenError("invalid_grant", "код уже использован")
         with state(write=True) as s:
-            return self.issue(s, client_info.client_id)
+            return self.issue(s, client_info.client_id, authorization_code.scopes)
 
-    def issue(self, s: dict, client_id: str) -> OAuthToken:
+    def issue(self, s: dict, client_id: str, scopes: list[str]) -> OAuthToken:
+        """The granted scopes travel with the tokens: a refresh that repeats them must not be refused."""
         access, refresh, now = secrets.token_urlsafe(32), secrets.token_urlsafe(32), time.time()
-        s["access"][digest(access)] = {"client_id": client_id, "expires_at": now + ACCESS_TTL, "refresh": digest(refresh)}
-        s["refresh"][digest(refresh)] = {"client_id": client_id, "expires_at": now + REFRESH_TTL, "access": digest(access)}
-        return OAuthToken(access_token=access, token_type="Bearer", expires_in=ACCESS_TTL, refresh_token=refresh)
+        s["access"][digest(access)] = {"client_id": client_id, "scopes": scopes, "expires_at": now + ACCESS_TTL, "refresh": digest(refresh)}
+        s["refresh"][digest(refresh)] = {"client_id": client_id, "scopes": scopes, "expires_at": now + REFRESH_TTL, "access": digest(access)}
+        return OAuthToken(access_token=access, token_type="Bearer", expires_in=ACCESS_TTL, refresh_token=refresh,
+                          scope=" ".join(scopes) or None)
 
     async def load_refresh_token(self, client_info, refresh_token: str) -> RefreshToken | None:
         with state() as s:
             t = s["refresh"].get(digest(refresh_token))
         if not t or t["client_id"] != client_info.client_id or t["expires_at"] < time.time():
             return None
-        return RefreshToken(token=refresh_token, client_id=t["client_id"], scopes=[], expires_at=int(t["expires_at"]),
+        return RefreshToken(token=refresh_token, client_id=t["client_id"], scopes=t.get("scopes", []), expires_at=int(t["expires_at"]),
                             resource=self.resource)
 
     async def exchange_refresh_token(self, client_info, refresh_token: RefreshToken, scopes: list[str]) -> OAuthToken:
@@ -225,14 +230,15 @@ class Provider:
             if t is None:
                 raise TokenError("invalid_grant", "токен отозван или уже использован")
             s["access"].pop(t["access"], None)
-            return self.issue(s, client_info.client_id)
+            return self.issue(s, client_info.client_id, scopes)  # the SDK checked they are within the granted ones
 
     async def load_access_token(self, token: str) -> AccessToken | None:
         with state() as s:
             t = s["access"].get(digest(token))
         if not t or t["expires_at"] < time.time():
             return None
-        return AccessToken(token=token, client_id=t["client_id"], scopes=[], expires_at=int(t["expires_at"]), resource=self.resource)
+        return AccessToken(token=token, client_id=t["client_id"], scopes=t.get("scopes", []), expires_at=int(t["expires_at"]),
+                           resource=self.resource)
 
     async def revoke_token(self, token: AccessToken | RefreshToken) -> None:
         with state(write=True) as s:

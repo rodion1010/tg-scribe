@@ -162,3 +162,18 @@ def test_fetch_media_over_http_refuses_huge_pixels(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "MAX_PIXELS", 100)
     text, *images = asyncio.run(server.fetch_media("Иван", [1]))
     assert images == [] and "пикселей, слишком большая" in text
+
+
+def test_fetch_media_survives_a_failed_download(tmp_path, monkeypatch):
+    """Telethon returns None when it downloads nothing; the other files of the call must still come back."""
+    class Client:
+        async def get_messages(self, entity, ids):
+            return [doc(1, 1000), doc(2, 1000)]
+
+        async def download_media(self, msg, file):
+            return None if msg.id == 1 else file
+
+    fake_telegram(monkeypatch, Client())
+    monkeypatch.setattr(server, "ARCHIVE", tmp_path)
+    out = asyncio.run(server.fetch_media("Иван", [1, 2]))
+    assert "#1: не скачан" in out and "#2: " in out and "2_2.pdf" in out
