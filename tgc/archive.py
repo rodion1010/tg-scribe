@@ -99,7 +99,7 @@ def read_archive(root: Path, path: str, offset: int = 0) -> str:
         return f"{path}: нет такого файла"
     if f.suffix not in (".md", ".txt"):  # media/ holds downloaded files, often binary
         return f"{path}: не текст архива; текст файла — read_files, затем text/<id>.txt"
-    text = f.read_text(encoding="utf-8")
+    text = f.read_text(encoding="utf-8", errors="replace")  # a .txt from the chat in media/ may be cp1251
     offset = max(0, offset)
     end = min(offset + READ_CHARS, len(text))
     if end < len(text):

@@ -578,3 +578,11 @@ def test_archive_read_refuses_binary(tmp_path):
     (tmp_path / "Иван__1" / "media").mkdir(parents=True)
     (tmp_path / "Иван__1" / "media" / "8_отчёт.pdf").write_bytes(b"%PDF-1.4 \xff\xfe binary")
     assert "не текст архива" in read_archive(tmp_path, "Иван__1/media/8_отчёт.pdf")
+
+
+def test_archive_read_survives_non_utf8_text(tmp_path):
+    from tgc.archive import read_archive
+
+    (tmp_path / "Иван__1" / "media").mkdir(parents=True)
+    (tmp_path / "Иван__1" / "media" / "8_смета.txt").write_bytes("Итого: 1500".encode("cp1251"))
+    assert "1500" in read_archive(tmp_path, "Иван__1/media/8_смета.txt")

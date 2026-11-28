@@ -410,7 +410,7 @@ The server does not ask for confirmation itself: `send_message` and `forward_mes
 
 - **Disconnect every app** (a lost phone, say): `docker compose exec tg python -m tgc.server --revoke-all`. It takes effect at once, no restart needed. Then connect the apps you need again.
 - **Change the password**: run `--set-password` again, then `docker compose restart tg`.
-- **Login lockout.** After 5 wrong passwords the login page closes for 15 minutes for everyone. A stranger can use this to keep you from connecting a new app; connected apps keep working. To lift it sooner: `docker compose restart tg`.
+- **Login lockout.** After 5 wrong passwords the login page closes for 15 minutes for everyone. A stranger can use this to keep you from connecting a new app; connected apps keep working. To lift it sooner: `docker compose restart tg`. A flood of login requests can block you too: the server keeps at most 100 waiting logins and pushes out the oldest, so yours may vanish while you type the password. Wait it out or block the sender's address in your firewall.
 - **Backup**: the `data/` folder. `data/tgc` holds the Telegram session with full access to the account: keep copies as carefully.
 - **Update**: `git pull && docker compose up -d --build`. **Logs**: `docker compose logs -f tg`.
 
