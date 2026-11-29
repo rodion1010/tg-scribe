@@ -94,12 +94,13 @@ def test_folder_by_rules_without_explicit_chats(monkeypatch):
 
 
 def test_add_to_chats_goes_on_after_errors_and_stops_on_flood(monkeypatch):
-    """One chat's refusal must not stop the rest; a flood limit stops at once and lists what is left."""
+    """One chat's refusal must not stop the rest; a privacy refusal comes as missing_invitees, not an error;
+    a flood limit stops at once and lists what is left."""
     from telethon.errors import ChatAdminRequiredError, FloodWaitError
-    from telethon.tl.types import Channel, ChatPhotoEmpty
+    from telethon.tl.types import Channel, ChatPhotoEmpty, MissingInvitee
     from telethon.tl.types.messages import InvitedUsers
 
-    chans = {n: Channel(i, n, ChatPhotoEmpty(), None, megagroup=True) for i, n in enumerate("ABCD", 10)}
+    chans = {n: Channel(i, n, ChatPhotoEmpty(), None, megagroup=True) for i, n in enumerate("ABCDE", 10)}
     calls = []
 
     class Client:
@@ -107,9 +108,9 @@ def test_add_to_chats_goes_on_after_errors_and_stops_on_flood(monkeypatch):
             calls.append(req.channel.title)
             if req.channel.title == "B":
                 raise ChatAdminRequiredError(req)
-            if req.channel.title == "C":
+            if req.channel.title == "D":
                 raise FloodWaitError(req, capture=120)
-            return InvitedUsers(updates=None, missing_invitees=[])
+            return InvitedUsers(updates=None, missing_invitees=[MissingInvitee(1)] if req.channel.title == "C" else [])
 
     async def resolve(client, chat):
         return USER if chat == "Иван" else chans[chat]
@@ -117,7 +118,7 @@ def test_add_to_chats_goes_on_after_errors_and_stops_on_flood(monkeypatch):
     fake_telegram(monkeypatch, Client())
     monkeypatch.setattr(server, "resolve", resolve)
     monkeypatch.setattr(server, "PAUSE_S", 0)
-    out = asyncio.run(server.add_to_chats("Иван", list("ABCD")))
-    assert calls == ["A", "B", "C"]
-    assert "«A»: добавлен" in out and "«B»: не добавлен: нет права" in out
-    assert "120 с" in out and "Не обработаны: C, D" in out
+    out = asyncio.run(server.add_to_chats("Иван", list("ABCDE")))
+    assert calls == ["A", "B", "C", "D"]
+    assert "«A»: добавлен" in out and "«B»: не добавлен: нет права" in out and "«C»: он запретил себя добавлять" in out
+    assert "120 с" in out and "Не обработаны: D, E" in out

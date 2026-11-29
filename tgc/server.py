@@ -263,7 +263,7 @@ async def forward_messages(chat: str, ids: list[int], to: str) -> str:
     return out
 
 
-PRIVACY = "он запретил себя добавлять — отправь ему ссылку-приглашение"
+PRIVACY = "он запретил себя добавлять: пусть разрешит или вступит по ссылке из приложения"
 INVITE_ERRORS = {  # known errors carry a generic .message, so match by class
     errors.ChatAdminRequiredError: "нет права добавлять участников",
     errors.UserPrivacyRestrictedError: PRIVACY,
@@ -277,14 +277,6 @@ INVITE_ERRORS = {  # known errors carry a generic .message, so match by class
 PAUSE_S = 10  # no published limit; reports of PeerFlood after ~20 quick invites, so pace them
 
 
-async def add(client, entity, who) -> str:
-    if isinstance(entity, Chat):  # old basic group; fwd_limit — how much history they see
-        r = await client(AddChatUserRequest(entity.id, who, fwd_limit=100))
-    else:
-        r = await client(InviteToChannelRequest(entity, [who]))
-    return PRIVACY if r.missing_invitees else "добавлен"
-
-
 @mcp.tool()
 async def add_to_chats(user: str, chats: list[str]) -> str:
     """Добавляет одного человека user (id, @username или имя) в группы chats (лучше id из list_dialogs).
@@ -296,18 +288,22 @@ async def add_to_chats(user: str, chats: list[str]) -> str:
             raise ToolError(f"«{get_display_name(who)}» — не человек")
         out = []
         for i, chat in enumerate(chats):
-            if time.monotonic() - start > BUDGET_S:
-                out.append("Не успел, вызови ещё раз для: " + ", ".join(chats[i:]))
-                break
             if i:
                 await asyncio.sleep(PAUSE_S)
+            if time.monotonic() - start > BUDGET_S:  # after the pause: it counts against the budget too
+                out.append("Не успел, вызови ещё раз для: " + ", ".join(chats[i:]))
+                break
             try:
                 entity = await resolve(client, chat)
                 name = get_display_name(entity)
-                if not isinstance(entity, (Chat, Channel)):
-                    out.append(f"«{name}»: не группа")
+                if isinstance(entity, Chat):  # old basic group; fwd_limit — how much history they see
+                    r = await client(AddChatUserRequest(entity.id, who, fwd_limit=100))
+                elif isinstance(entity, Channel):
+                    r = await client(InviteToChannelRequest(entity, [who]))
                 else:
-                    out.append(f"«{name}»: " + await add(client, entity, who))
+                    out.append(f"«{name}»: не группа")
+                    continue
+                out.append(f"«{name}»: " + (PRIVACY if r.missing_invitees else "добавлен"))
             except (FloodWaitError, PeerFloodError) as e:  # going on would only deepen the limit
                 wait = f"подождать {e.seconds} с" if isinstance(e, FloodWaitError) else "остановиться: лимит на приглашения"
                 out.append(f"Telegram просит {wait}. Не обработаны: " + ", ".join(chats[i:]))
