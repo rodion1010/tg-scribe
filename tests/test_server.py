@@ -93,48 +93,31 @@ def test_folder_by_rules_without_explicit_chats(monkeypatch):
     assert "не найдена" in asyncio.run(server.list_dialogs(folder="нет такой"))
 
 
-def test_add_to_chats_links_where_possible_adds_elsewhere_stops_on_flood(monkeypatch):
-    """A link where the user may make one, a direct add elsewhere; one refusal does not stop the rest;
-    a flood limit stops at once; the links made so far still reach the person."""
+def test_add_to_chats_goes_on_after_errors_and_stops_on_flood(monkeypatch):
+    """One chat's refusal must not stop the rest; a flood limit stops at once and lists what is left."""
     from telethon.errors import ChatAdminRequiredError, FloodWaitError
-    from telethon.tl.functions.messages import ExportChatInviteRequest
-    from telethon.tl.types import Channel, ChatInviteExported, ChatPhotoEmpty
+    from telethon.tl.types import Channel, ChatPhotoEmpty
     from telethon.tl.types.messages import InvitedUsers
 
-    chans = {n: Channel(i, n, ChatPhotoEmpty(), None, megagroup=True) for i, n in enumerate("ABCDE", 10)}
-    calls, sent = [], []
+    chans = {n: Channel(i, n, ChatPhotoEmpty(), None, megagroup=True) for i, n in enumerate("ABCD", 10)}
+    calls = []
 
     class Client:
         async def __call__(self, req):
-            title = req.peer.title if isinstance(req, ExportChatInviteRequest) else req.channel.title
-            calls.append(("link" if isinstance(req, ExportChatInviteRequest) else "add", title))
-            if isinstance(req, ExportChatInviteRequest):
-                if title == "A":
-                    return ChatInviteExported("https://t.me/+a", 1, None, usage_limit=1)
+            calls.append(req.channel.title)
+            if req.channel.title == "B":
                 raise ChatAdminRequiredError(req)
-            if title == "B":
-                raise ChatAdminRequiredError(req)
-            if title == "D":
+            if req.channel.title == "C":
                 raise FloodWaitError(req, capture=120)
             return InvitedUsers(updates=None, missing_invitees=[])
 
-        async def send_message(self, who, text, link_preview):
-            sent.append((who, text))
+    async def resolve(client, chat):
+        return USER if chat == "Иван" else chans[chat]
 
     fake_telegram(monkeypatch, Client())
-    monkeypatch.setattr(server, "resolve", lambda client, chat: _ret(USER if chat == "Иван" else chans[chat]))
+    monkeypatch.setattr(server, "resolve", resolve)
     monkeypatch.setattr(server, "PAUSE_S", 0)
-    out = asyncio.run(server.add_to_chats("Иван", list("ABCDE")))
-    assert ("link", "E") not in calls and ("add", "A") not in calls
-    assert "«A»: ссылка" in out and "«B»: не добавлен: нет права" in out and "«C»: добавлен" in out
-    assert "120 с" in out and "Не обработаны: D, E" in out
-    assert sent == [(USER, "Приглашения в чаты:\nA — https://t.me/+a")]
-
-
-async def _ret(value):
-    return value
-
-
-def test_chunks_respect_message_limit():
-    parts = server.chunks(["x" * 3000, "y" * 3000, "z"], limit=4096)
-    assert parts == ["x" * 3000, "y" * 3000 + "\nz"]
+    out = asyncio.run(server.add_to_chats("Иван", list("ABCD")))
+    assert calls == ["A", "B", "C"]
+    assert "«A»: добавлен" in out and "«B»: не добавлен: нет права" in out
+    assert "120 с" in out and "Не обработаны: C, D" in out

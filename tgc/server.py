@@ -5,7 +5,7 @@ import time
 from telethon import errors
 from telethon.errors import FloodWaitError, PeerFloodError, RPCError
 from telethon.tl.functions.channels import InviteToChannelRequest
-from telethon.tl.functions.messages import AddChatUserRequest, ExportChatInviteRequest, GetDialogFiltersRequest
+from telethon.tl.functions.messages import AddChatUserRequest, GetDialogFiltersRequest
 from telethon.tl.types import Channel, Chat, User
 from telethon.utils import get_display_name, get_peer_id
 
@@ -56,8 +56,7 @@ INSTRUCTIONS = f"""Telegram пользователя: его личные чат
 - chat — id, @username или часть названия; Избранное — chat="me".
 - Перед send_message покажи пользователю итоговый текст и чат.
 - Перед forward_messages покажи пользователю, какие сообщения и в какой чат пересылаются.
-- Перед add_to_chats покажи пользователю, кого и в какие чаты добавляешь: где можно, человек получит ссылки-приглашения
-  в личку одним сообщением. Чаты передавай id из list_dialogs. Между чатами пауза 10 с, ~18 чатов за вызов.
+- Перед add_to_chats покажи пользователю, кого и в какие чаты добавляешь. Чаты передавай id из list_dialogs. Между чатами пауза 10 с, ~18 чатов за вызов.
 """
 
 mcp = MCPServer("tg", instructions=INSTRUCTIONS)
@@ -278,17 +277,6 @@ INVITE_ERRORS = {  # known errors carry a generic .message, so match by class
 PAUSE_S = 10  # no published limit; reports of PeerFlood after ~20 quick invites, so pace them
 
 
-async def invite(client, entity, who) -> str | None:
-    """Personal one-use invite link if the user can make one, else None: no admin right to invite."""
-    try:
-        r = await client(ExportChatInviteRequest(entity, usage_limit=1, title=get_display_name(who)[:32]))
-    except (FloodWaitError, PeerFloodError):
-        raise
-    except RPCError:
-        return None
-    return r.link
-
-
 async def add(client, entity, who) -> str:
     if isinstance(entity, Chat):  # old basic group; fwd_limit — how much history they see
         r = await client(AddChatUserRequest(entity.id, who, fwd_limit=100))
@@ -300,14 +288,13 @@ async def add(client, entity, who) -> str:
 @mcp.tool()
 async def add_to_chats(user: str, chats: list[str]) -> str:
     """Добавляет одного человека user (id, @username или имя) в группы chats (лучше id из list_dialogs).
-    Где можешь создать ссылку-приглашение — создаёт одноразовую и отправляет все ссылки ему одним сообщением,
-    в остальных группах добавляет напрямую. Только после того, как пользователь увидел, кого и в какие чаты добавляют."""
+    Только после того, как пользователь увидел, кого и в какие чаты добавляют."""
     start = time.monotonic()
     async with telegram() as client:
         who = await resolve(client, user)
         if not isinstance(who, User):
             raise ToolError(f"«{get_display_name(who)}» — не человек")
-        out, links = [], []
+        out = []
         for i, chat in enumerate(chats):
             if time.monotonic() - start > BUDGET_S:
                 out.append("Не успел, вызови ещё раз для: " + ", ".join(chats[i:]))
@@ -319,9 +306,6 @@ async def add_to_chats(user: str, chats: list[str]) -> str:
                 name = get_display_name(entity)
                 if not isinstance(entity, (Chat, Channel)):
                     out.append(f"«{name}»: не группа")
-                elif link := await invite(client, entity, who):
-                    links.append(f"{name} — {link}")
-                    out.append(f"«{name}»: ссылка")
                 else:
                     out.append(f"«{name}»: " + await add(client, entity, who))
             except (FloodWaitError, PeerFloodError) as e:  # going on would only deepen the limit
@@ -332,24 +316,8 @@ async def add_to_chats(user: str, chats: list[str]) -> str:
                 out.append(f"«{chat}»: не добавлен: {INVITE_ERRORS.get(type(e), e.message)}")
             except ToolError as e:  # chat not found or ambiguous: the other chats still go
                 out.append(f"«{chat}»: {e}")
-        if links:
-            try:
-                for text in chunks(["Приглашения в чаты:", *links]):
-                    await client.send_message(who, text, link_preview=False)
-                out.append(f"Ссылки ({len(links)}) отправлены ему в личку")
-            except RPCError as e:  # the links are made already: hand them to the user rather than lose them
-                out.append(f"Ссылки не отправились ({e.message}), перешли их сами:\n" + "\n".join(links))
     return f"{get_display_name(who)}:\n" + "\n".join(out)
 
-
-def chunks(lines: list[str], limit: int = 4096) -> list[str]:
-    """Lines joined into messages no longer than Telegram's limit."""
-    out = [""]
-    for line in lines:
-        if out[-1] and len(out[-1]) + 1 + len(line) > limit:
-            out.append("")
-        out[-1] = f"{out[-1]}\n{line}" if out[-1] else line
-    return out
 
 if __name__ == "__main__":
     mcp.run()
