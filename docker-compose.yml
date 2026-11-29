@@ -4,6 +4,10 @@ services:
     build: .
     restart: unless-stopped
     user: "${TGC_UID:-1000}:${TGC_UID:-1000}"  # owner of ./data on the host
+    environment:
+      TZ: ${TZ:-UTC}                     # message times in the archive
+    extra_hosts:
+      - "host.docker.internal:host-gateway"  # a proxy on this same host, see README "Прокси"
     volumes:
       - ./data/tgc:/home/app/.tgc        # config.toml, Telegram session, oauth.json
       - ./data/archive:/app/archive

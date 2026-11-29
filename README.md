@@ -2,9 +2,9 @@
 
 English | [Русский](README.ru.md)
 
-A local MCP server for macOS and Windows that gives an AI agent, such as Claude Code, access to your Telegram account. The agent saves your chats as Markdown files on disk and works with them: searches, analyzes, summarizes, drafts replies.
+An MCP server for macOS, Windows and Linux that gives an AI agent, such as Claude Code, access to your Telegram account. The agent saves your chats as Markdown files on disk and works with them: searches, analyzes, summarizes, drafts replies.
 
-The server runs on your machine and connects to Telegram as you, over the official MTProto protocol. It uses the Telethon library and your own `api_id`. Text on photos and reading PDF, doc and rtf use Apple Vision, PDFKit and textutil on a Mac, and tesseract, pdfium and antiword on Linux; Windows lacks these features, everything else — login, archive, search, sending, forwarding, proxy — works there too. You can also run the server on your own VPS and reach it from your phone: see [Server mode](#server-mode).
+The server runs on your machine or your VPS and connects to Telegram as you, over the official MTProto protocol. It uses the Telethon library and your own `api_id`. Text on photos and reading PDF, doc and rtf use Apple Vision, PDFKit and textutil on a Mac, and tesseract, pdfium and antiword on Linux; Windows lacks these features, everything else — login, archive, search, sending, forwarding, proxy — works there too. You can also run the server on your own VPS and reach it from your phone: see [Server mode](#server-mode).
 
 ## Contents
 
@@ -80,7 +80,7 @@ What each part means:
 
 | Part | Meaning |
 |---|---|
-| `[2026-10-31 14:02]` | Date and time in your Mac's time zone |
+| `[2026-10-31 14:02]` | Date and time in the time zone of the machine the server runs on; on a VPS, `TZ` from `.env` |
 | `#48213` | Message id |
 | `Я` | You ("me") |
 | `↩48213` | Reply to message 48213 |
@@ -98,7 +98,7 @@ What each part means:
 | `[файл …, с текстом]` | The full text of the file is in `text/<id>.txt` in the chat folder, not in the month file: the agent spends no tokens on it until the file is needed |
 | `[файл …, без текста]` | The file has no text |
 | `[файл …, 12 стр., …]` | PDF page count, added once the file is read |
-| `[файл …, скан, …]` | Some PDF pages were scans: their text was read with Apple Vision and may have errors |
+| `[файл …, скан, …]` | Some PDF pages were scans: their text was read with Apple Vision or tesseract and may have errors |
 | `[файл …: …]`, `[файл …, с текстом: …]` | File description saved by the agent. It does not replace the state: an unread file is still read by `read_files` |
 | `[файл …, недоступно]`, `[файл …, не читается]` | File was deleted from Telegram or is broken |
 | `[файл …, слишком большой]` | File is over 50 MB, the server does not download it |
@@ -337,57 +337,125 @@ At startup the server writes the connection method to its log, for example: `Tel
 
 ## Server mode
 
-You can run the server on your own Linux VPS. Then claude.ai — on your phone too —, Claude Code and other MCP clients with OAuth connect to it at an address like `https://tg.example.com/mcp`. One server serves one Telegram account. The server keeps its own archive; it is not synced with a local one.
+The server also runs on a Linux VPS. Then claude.ai on your phone and computer, Claude Code and other MCP clients with OAuth connect to it at an address like `https://tg.example.com/mcp`. One server serves one Telegram account. The server keeps its own archive and does not sync it with a local one.
 
-You need: a VPS with Docker and Docker Compose, a domain pointing at it, ports 80 and 443 open, and an `api_id` and `api_hash` (installation step 2).
+### Requirements
 
-### Installing on a server
+- A VPS with Ubuntu 22.04 or later, or Debian 12, and SSH access to it. The server image takes about 700 MB; the rest of the disk goes to the archive. Memory use was not measured; 1 GB is a guideline.
+- A domain or subdomain whose DNS records you control, for example `tg.example.com`.
+- An `api_id` and `api_hash`: see [step 2 of the installation](#2-get-api_id-and-api_hash).
+- For claude.ai, a plan that allows custom connectors.
 
-1. Get the project and create `.env`:
+Run the commands below on the server, in an SSH session.
 
-   ```bash
-   git clone https://github.com/rodion1010/tg-scribe.git && cd tg-scribe
-   cp .env.example .env
-   ```
+### 1. Install Docker
 
-   In `.env`, set the domain (`DOMAIN=tg.example.com`) and your UID (`TGC_UID=`, the output of `id -u`): the server runs as this user and the data belongs to it.
+```bash
+curl -fsSL https://get.docker.com | sh
+```
 
-2. Create the data folders and the config:
+This is Docker's official install script for Docker Engine and Docker Compose; details are in the [Docker documentation](https://docs.docker.com/engine/install/). If you do not work as `root`, let your user run Docker and log in over SSH again:
 
-   ```bash
-   mkdir -p data/tgc data/archive && chmod 700 data/tgc
-   ```
+```bash
+sudo usermod -aG docker $USER
+```
 
-   `data/tgc/config.toml`:
+Check the installation: `docker compose version` prints a version number.
 
-   ```toml
-   api_id = 12345
-   api_hash = "abc..."
-   public_url = "https://tg.example.com"
-   ```
+### 2. Point the domain at the server
 
-3. Build the image and set the login page password, 12 characters or more. Only its hash goes to the config:
+In your DNS panel, create an A record: the name is the subdomain, for example `tg`, the value is the server's IP address. The record starts working within minutes, sometimes hours. Check on the server:
 
-   ```bash
-   docker compose build
-   docker compose run --rm tg python -m tgc.server --set-password
-   ```
+```bash
+getent hosts tg.example.com
+```
 
-4. Log in to Telegram. The QR code appears in the terminal: scan it in Telegram on your phone (**Settings → Devices → Link Desktop Device**). A terminal open on that same phone cannot be scanned: connect to the server from a computer.
+The command prints the server's IP address. Until it does, no certificate can be issued for the domain.
 
-   ```bash
-   docker compose run --rm tg python -m tgc.login --terminal
-   ```
+### 3. Open ports 80 and 443
 
-5. Start the server. Caddy gets a TLS certificate for the domain by itself:
+Caddy gets the certificate over port 80; apps connect over port 443. If `ufw` is on, run:
 
-   ```bash
-   docker compose up -d
-   ```
+```bash
+sudo ufw allow 80,443/tcp
+```
 
-6. Connect a client:
-   - **claude.ai**: **Settings → Connectors → Add custom connector**, address `https://tg.example.com/mcp`. The server's login page opens: check that the code goes to a claude.ai address and enter the password.
-   - **Claude Code**: `claude mcp add --transport http tg https://tg.example.com/mcp`, then `/mcp` → authenticate.
+If `ufw` is off, turn it on only after `sudo ufw allow OpenSSH`, or you lose access to the server. If your provider has its own firewall or security groups, open the ports there too.
+
+### 4. Get the project and fill in .env
+
+```bash
+git clone https://github.com/rodion1010/tg-scribe.git && cd tg-scribe
+cp .env.example .env
+nano .env
+```
+
+Fill in three lines in `.env`:
+
+- `DOMAIN`: the server's domain, for example `tg.example.com`.
+- `TGC_UID`: the output of `id -u`. The server runs as this user, and the data belongs to it.
+- `TZ`: your time zone, for example `Europe/Moscow`. Message times in the archive use it. Without this line, times are in UTC.
+
+### 5. Create the config
+
+```bash
+mkdir -p data/tgc data/archive && chmod 700 data/tgc
+nano data/tgc/config.toml
+```
+
+Paste your values:
+
+```toml
+api_id = 12345678
+api_hash = "0123456789abcdef0123456789abcdef"
+public_url = "https://tg.example.com"
+```
+
+In `public_url`, give the server's address with no path and no trailing `/`.
+
+If the server reaches Telegram only through a proxy, add a `proxy` line as in [Proxy](#proxy). The server runs in a container, so `127.0.0.1` in the proxy address is the container itself. Give a proxy on this same server as `host.docker.internal`, for example `proxy = "socks5://host.docker.internal:1080"`. The proxy must then accept connections from more than `127.0.0.1`.
+
+### 6. Build the image and set the password
+
+```bash
+docker compose build
+docker compose run --rm tg python -m tgc.server --set-password
+```
+
+Apps connect to the server with this password on its login page. The password is 12 characters or more. Only its hash goes to the config.
+
+### 7. Log in to Telegram
+
+```bash
+docker compose run --rm tg python -m tgc.login --terminal
+```
+
+A QR code appears in the terminal. Scan it in Telegram on your phone: **Settings → Devices → Link Desktop Device**. A terminal on that same phone will not do: connect to the server from a computer. If two-step verification is on, the program asks for your cloud password.
+
+After login, a session file appears in `data/tgc`. It gives full access to the account without a code or password: keep it as carefully as a password.
+
+### 8. Start and check
+
+```bash
+docker compose up -d
+docker compose ps
+```
+
+Both services, `tg` and `caddy`, are in the `running` state. Caddy gets the certificate for the domain by itself, usually within a minute. Check:
+
+```bash
+curl https://tg.example.com/.well-known/oauth-authorization-server
+```
+
+The answer is JSON with `"issuer":"https://tg.example.com"`. If you get a certificate or connection error instead, open Caddy's log: `docker compose logs caddy`. Most often the cause is in step 2 or 3.
+
+### 9. Connect an app
+
+- **claude.ai**: **Settings → Connectors → Add custom connector**, address `https://tg.example.com/mcp`. The server's login page opens. Check that the code goes to a claude.ai address and enter the password from step 6. Whether such a connector shows up in the mobile app has not been checked yet.
+- **Claude Code**: run `claude mcp add --transport http tg https://tg.example.com/mcp`, then `/mcp`, and authenticate.
+- **Other clients** that support remote MCP servers with OAuth connect at the same address.
+
+Check the connection: ask "Show my recent Telegram chats".
 
 ### How it differs from the local mode
 
@@ -398,7 +466,7 @@ You need: a VPS with Docker and Docker Compose, a domain pointing at it, ports 8
 
 ### Confirming sends
 
-The server does not ask for confirmation itself: `send_message` and `forward_messages` send at once. The app shows the confirmation. In claude.ai, keep these two tools at **Needs approval** on the connector page. **Always allow** removes the only protection against a send prompted by text in someone else's message.
+The server does not ask for confirmation itself: `send_message` and `forward_messages` send at once. The app shows the confirmation. In claude.ai, set these two tools to **Needs approval** on the connector page. **Always allow** removes the only protection against a send prompted by text in someone else's message.
 
 | App | Asks before `send_message` and `forward_messages` |
 |---|---|
@@ -406,13 +474,19 @@ The server does not ask for confirmation itself: `send_message` and `forward_mes
 | Claude Code | not checked yet |
 | ChatGPT | not checked yet |
 
-### Maintenance
+### Server maintenance
 
-- **Disconnect every app** (a lost phone, say): `docker compose exec tg python -m tgc.server --revoke-all`. It takes effect at once, no restart needed. Then connect the apps you need again.
-- **Change the password**: run `--set-password` again, then `docker compose restart tg`.
-- **Login lockout.** After 5 wrong passwords the login page closes for 15 minutes for everyone. A stranger can use this to keep you from connecting a new app; connected apps keep working. To lift it sooner: `docker compose restart tg`. A flood of login requests can block you too: the server keeps at most 100 waiting logins and pushes out the oldest, so yours may vanish while you type the password. Wait it out or block the sender's address in your firewall.
-- **Backup**: the `data/` folder. `data/tgc` holds the Telegram session with full access to the account: keep copies as carefully.
-- **Update**: `git pull && docker compose up -d --build`. **Logs**: `docker compose logs -f tg`.
+Run the commands in the project folder on the server.
+
+- **Disconnect every app**, for example after losing a phone: `docker compose exec tg python -m tgc.server --revoke-all`. It takes effect at once, no restart needed. Then connect the apps you need again.
+- **Change the password**: run `--set-password` from step 6 again, then `docker compose restart tg`.
+- **Lift the login lockout.** After 5 wrong passwords the login page closes for 15 minutes for everyone. A stranger can use this to keep you from connecting a new app. Connected apps keep working. To lift it sooner, run `docker compose restart tg`.
+- **Wait out a flood of logins.** The server keeps at most 100 waiting logins and pushes out the oldest. During a flood of other people's requests, your login can vanish while you type the password. Wait it out or block the sender's address in your firewall.
+- **Back up**: copy the `data/` folder. `data/tgc` holds the Telegram session with full access to the account: keep copies as carefully.
+- **Restore from a backup**: stop the server, put `data/` back, restore the owner with `sudo chown -R $(id -u):$(id -g) data`, and start the server.
+- **Update**: `git pull && docker compose up -d --build`.
+- **Read the log**: `docker compose logs -f tg`.
+- **Stop**: `docker compose down`. The data in `data/` stays.
 
 ## Limits and risks
 
