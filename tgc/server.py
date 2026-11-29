@@ -1,15 +1,19 @@
 import logging
+import time
 
-from telethon.errors import RPCError
-from telethon.tl.functions.messages import GetDialogFiltersRequest
-from telethon.tl.types import User
+from telethon import errors
+from telethon.errors import FloodWaitError, PeerFloodError, RPCError
+from telethon.tl.functions.channels import InviteToChannelRequest
+from telethon.tl.functions.messages import AddChatUserRequest, GetDialogFiltersRequest
+from telethon.tl.types import Channel, Chat, User
 from telethon.utils import get_display_name, get_peer_id
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from tgc.archive import (
-    ARCHIVE, MAX_FILE, chat_dir, describe, download_large, is_file, is_voice, media_file, ocr_photos as ocr, read_files as read, set_media, size_str,
+    ARCHIVE, BUDGET_S, MAX_FILE, chat_dir, describe, download_large, is_file, is_voice, media_file, ocr_photos as ocr, read_files as read, set_media, size_str,
     sync_chat as sync, topic_dir, transcribe_one, update_block,
 )
 from tgc.client import resolve, resolve_topic, search, telegram, topics
@@ -51,6 +55,7 @@ INSTRUCTIONS = f"""Telegram пользователя: его личные чат
 - chat — id, @username или часть названия; Избранное — chat="me".
 - Перед send_message покажи пользователю итоговый текст и чат.
 - Перед forward_messages покажи пользователю, какие сообщения и в какой чат пересылаются.
+- Перед add_to_chats покажи пользователю, кого и в какие чаты добавляешь. Чаты передавай id из list_dialogs.
 """
 
 mcp = MCPServer("tg", instructions=INSTRUCTIONS)
@@ -255,6 +260,53 @@ async def forward_messages(chat: str, ids: list[int], to: str) -> str:
     if skipped:
         out += ". Не пересланы (удалены или недоступны), повторять их не нужно: " + ", ".join(skipped)
     return out
+
+
+PRIVACY = "он запретил себя добавлять — отправь ему ссылку-приглашение"
+INVITE_ERRORS = {  # known errors carry a generic .message, so match by class
+    errors.ChatAdminRequiredError: "нет права добавлять участников",
+    errors.UserPrivacyRestrictedError: PRIVACY,
+    errors.UserNotMutualContactError: PRIVACY,
+    errors.UserAlreadyParticipantError: "уже в чате",
+    errors.UserChannelsTooMuchError: "он состоит в слишком многих чатах",
+    errors.UserKickedError: "удалён из чата, сначала разбань",
+}
+
+
+@mcp.tool()
+async def add_to_chats(user: str, chats: list[str]) -> str:
+    """Добавляет одного человека user (id, @username или имя) в группы chats (лучше id из list_dialogs).
+    Только после того, как пользователь увидел, кого и в какие чаты добавляют."""
+    start = time.monotonic()
+    async with telegram() as client:
+        who = await resolve(client, user)
+        if not isinstance(who, User):
+            raise ToolError(f"«{get_display_name(who)}» — не человек")
+        out = []
+        for i, chat in enumerate(chats):
+            if time.monotonic() - start > BUDGET_S:
+                out.append("Не успел, вызови ещё раз для: " + ", ".join(chats[i:]))
+                break
+            try:
+                entity = await resolve(client, chat)
+                name = get_display_name(entity)
+                if isinstance(entity, Chat):  # old basic group; fwd_limit — how much history they see
+                    r = await client(AddChatUserRequest(entity.id, who, fwd_limit=100))
+                elif isinstance(entity, Channel):
+                    r = await client(InviteToChannelRequest(entity, [who]))
+                else:
+                    out.append(f"«{name}»: не группа")
+                    continue
+                out.append(f"«{name}»: " + (PRIVACY if r.missing_invitees else "добавлен"))
+            except (FloodWaitError, PeerFloodError) as e:  # going on would only deepen the limit
+                wait = f"подождать {e.seconds} с" if isinstance(e, FloodWaitError) else "остановиться: лимит на приглашения"
+                out.append(f"Telegram просит {wait}. Не обработаны: " + ", ".join(chats[i:]))
+                break
+            except RPCError as e:
+                out.append(f"«{chat}»: не добавлен: {INVITE_ERRORS.get(type(e), e.message)}")
+            except ToolError as e:  # chat not found or ambiguous: the other chats still go
+                out.append(f"«{chat}»: {e}")
+    return f"{get_display_name(who)}:\n" + "\n".join(out)
 
 
 if __name__ == "__main__":

@@ -91,3 +91,36 @@ def test_folder_by_rules_without_explicit_chats(monkeypatch):
     out = asyncio.run(server.list_dialogs(folder="grou"))
     assert "Группа" in out and "Другая" not in out and "Бот" not in out and "Иван" not in out
     assert "не найдена" in asyncio.run(server.list_dialogs(folder="нет такой"))
+
+
+def test_add_to_chats_goes_on_after_errors_and_stops_on_flood(monkeypatch):
+    """One chat's refusal must not stop the rest; a flood limit stops at once and lists what is left."""
+    from telethon.errors import ChatAdminRequiredError, FloodWaitError
+    from telethon.tl.types import Channel, ChatPhotoEmpty
+    from telethon.tl.types.messages import InvitedUsers
+
+    chans = {n: Channel(i, n, ChatPhotoEmpty(), None, megagroup=True) for i, n in enumerate(["A", "B", "C", "D"], 10)}
+    calls = []
+
+    class Client:
+        async def __call__(self, req):
+            calls.append(req.channel.title)
+            if req.channel.title == "B":
+                raise ChatAdminRequiredError(req)
+            if req.channel.title == "C":
+                raise FloodWaitError(req, capture=120)
+            return InvitedUsers(updates=None, missing_invitees=[])
+
+    @asynccontextmanager
+    async def telegram():
+        yield Client()
+
+    async def resolve(client, chat):
+        return USER if chat == "Иван" else chans[chat]
+
+    monkeypatch.setattr(server, "telegram", telegram)
+    monkeypatch.setattr(server, "resolve", resolve)
+    out = asyncio.run(server.add_to_chats("Иван", ["A", "B", "C", "D"]))
+    assert calls == ["A", "B", "C"]
+    assert "«A»: добавлен" in out and "«B»: не добавлен: нет права" in out
+    assert "120 с" in out and "Не обработаны: C, D" in out
