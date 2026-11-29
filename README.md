@@ -302,7 +302,7 @@ In Claude Code, `.claude/settings.json` takes care of this: it allows reading, s
 
 `fetch_large_file` works the same way, through `ask`: a file over 50 MB is downloaded only if you agree. This keeps the agent from filling the disk and spending time on a file you do not need.
 
-Claude Desktop asks for permission before every tool, reading ones included. Allow the reading tools for good, and keep `send_message` and `forward_messages` on confirmation.
+Claude Desktop asks for permission before every tool, reading ones included. For the reading tools, press **Always allow**; for `send_message` and `forward_messages`, press only **Allow once**, so the app asks every time.
 
 The `.claude/settings.json` rule works only in the project folder. For other folders, add it to `~/.claude/settings.json` as described in step 5. In other agents, set up confirmation for `send_message` the same way.
 
