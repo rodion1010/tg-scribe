@@ -264,10 +264,11 @@ async def forward_messages(chat: str, ids: list[int], to: str) -> str:
 
 
 PRIVACY = "он запретил себя добавлять: пусть разрешит или вступит по ссылке из приложения"
+PREMIUM = "его настройки пускают только приглашения от аккаунтов с Telegram Premium"
 INVITE_ERRORS = {  # known errors carry a generic .message, so match by class
     errors.ChatAdminRequiredError: "нет права добавлять участников",
     errors.UserPrivacyRestrictedError: PRIVACY,
-    errors.UserNotMutualContactError: PRIVACY,
+    errors.UserNotMutualContactError: "вы не взаимные контакты: добавьте друг друга в контакты",
     errors.UserAlreadyParticipantError: "уже в чате",
     errors.UserChannelsTooMuchError: "он состоит в слишком многих чатах",
     errors.UserKickedError: "удалён из чата, сначала разбань",
@@ -283,8 +284,9 @@ async def add_to_chats(user: str, chats: list[str]) -> str:
     Только после того, как пользователь увидел, кого и в какие чаты добавляют."""
     start = time.monotonic()
     async with telegram() as client:
+        client.flood_sleep_threshold = 0  # any FloodWait here means stop and report, not wait and retry
         who = await resolve(client, user)
-        if not isinstance(who, User):
+        if not isinstance(who, User) or who.bot:
             raise ToolError(f"«{get_display_name(who)}» — не человек")
         out = []
         for i, chat in enumerate(chats):
@@ -296,14 +298,16 @@ async def add_to_chats(user: str, chats: list[str]) -> str:
             try:
                 entity = await resolve(client, chat)
                 name = get_display_name(entity)
-                if isinstance(entity, Chat):  # old basic group; fwd_limit — how much history they see
-                    r = await client(AddChatUserRequest(entity.id, who, fwd_limit=100))
-                elif isinstance(entity, Channel):
+                if isinstance(entity, Chat):  # old basic group; fwd_limit=0: no client history without asking
+                    r = await client(AddChatUserRequest(entity.id, who, fwd_limit=0))
+                elif isinstance(entity, Channel) and not entity.broadcast:
                     r = await client(InviteToChannelRequest(entity, [who]))
                 else:
                     out.append(f"«{name}»: не группа")
                     continue
-                out.append(f"«{name}»: " + (PRIVACY if r.missing_invitees else "добавлен"))
+                miss = r.missing_invitees  # a privacy refusal comes here, not as an error
+                status = (PREMIUM if miss[0].premium_would_allow_invite else PRIVACY) if miss else "добавлен"
+                out.append(f"«{name}»: {status}")
             except (FloodWaitError, PeerFloodError) as e:  # going on would only deepen the limit
                 wait = f"подождать {e.seconds} с" if isinstance(e, FloodWaitError) else "остановиться: лимит на приглашения"
                 out.append(f"Telegram просит {wait}. Не обработаны: " + ", ".join(chats[i:]))
