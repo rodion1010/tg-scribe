@@ -470,6 +470,7 @@ curl https://tg.example.com/.well-known/oauth-authorization-server
 
 | Приложение | Спрашивает перед отправкой |
 |---|---|
+| Claude Desktop, локальный режим | да |
 | claude.ai | не проверено |
 | Claude Code | не проверено |
 | ChatGPT | не проверено |

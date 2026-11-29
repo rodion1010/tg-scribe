@@ -470,6 +470,7 @@ As in the local mode, you confirm sends and forwards: the app asks before callin
 
 | App | Asks before sending |
 |---|---|
+| Claude Desktop, local mode | yes |
 | claude.ai | not checked yet |
 | Claude Code | not checked yet |
 | ChatGPT | not checked yet |
