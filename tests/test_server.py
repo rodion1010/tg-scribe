@@ -95,7 +95,7 @@ def test_folder_by_rules_without_explicit_chats(monkeypatch):
 
 def test_add_to_chats_goes_on_after_errors_and_stops_on_flood(monkeypatch):
     """One chat's refusal must not stop the rest; a privacy refusal comes as missing_invitees, not an error;
-    a basic group gets no history; a broadcast channel is skipped; any flood wait stops at once."""
+    a basic group gets the last 100 messages; a broadcast channel is skipped; any flood wait stops at once."""
     from telethon.errors import ChatAdminRequiredError, FloodWaitError
     from telethon.tl.functions.messages import AddChatUserRequest
     from telethon.tl.types import Channel, ChatPhotoEmpty, MissingInvitee
@@ -132,7 +132,7 @@ def test_add_to_chats_goes_on_after_errors_and_stops_on_flood(monkeypatch):
     monkeypatch.setattr(server, "PAUSE_S", 0)
     out = asyncio.run(server.add_to_chats("Иван", list("GKABCDEF")))
     assert client.flood_sleep_threshold == 0  # else Telethon sleeps through a short wait and goes on
-    assert calls == [("G", 0), "A", "B", "C", "D", "E"]
+    assert calls == [("G", 100), "A", "B", "C", "D", "E"]
     assert "«G»: добавлен" in out and "«K»: не группа" in out and "«A»: добавлен" in out
     assert "«B»: не добавлен: нет права" in out and "«C»: он запретил себя добавлять" in out and "«D»: его настройки пускают" in out
     assert "120 с" in out and "Не обработаны: E, F" in out

@@ -56,7 +56,8 @@ INSTRUCTIONS = f"""Telegram пользователя: его личные чат
 - chat — id, @username или часть названия; Избранное — chat="me".
 - Перед send_message покажи пользователю итоговый текст и чат.
 - Перед forward_messages покажи пользователю, какие сообщения и в какой чат пересылаются.
-- Перед add_to_chats покажи пользователю, кого и в какие чаты добавляешь. Чаты передавай id из list_dialogs. Между чатами пауза 10 с, ~18 чатов за вызов.
+- Перед add_to_chats покажи пользователю, кого и в какие чаты добавляешь; скажи, что в обычных группах он увидит
+  до 100 последних сообщений. Чаты передавай id из list_dialogs. Между чатами пауза 10 с, ~18 чатов за вызов.
 """
 
 mcp = MCPServer("tg", instructions=INSTRUCTIONS)
@@ -298,8 +299,8 @@ async def add_to_chats(user: str, chats: list[str]) -> str:
             try:
                 entity = await resolve(client, chat)
                 name = get_display_name(entity)
-                if isinstance(entity, Chat):  # old basic group; fwd_limit=0: no client history without asking
-                    r = await client(AddChatUserRequest(entity.id, who, fwd_limit=0))
+                if isinstance(entity, Chat):  # old basic group; fwd_limit — the last messages they get, as the user wants
+                    r = await client(AddChatUserRequest(entity.id, who, fwd_limit=100))
                 elif isinstance(entity, Channel) and not entity.broadcast:
                     r = await client(InviteToChannelRequest(entity, [who]))
                 else:

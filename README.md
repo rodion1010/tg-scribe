@@ -36,7 +36,7 @@ The server runs on your machine and connects to Telegram as you, over the offici
 | `fetch_large_file` | Downloads a file over 50 MB after you confirm it. A big file is downloaded over several calls |
 | `send_message` | Sends a message after you confirm it |
 | `forward_messages` | Forwards messages to another chat after you confirm it |
-| `add_to_chats` | Adds one person to several groups after you confirm it. Waits 10 seconds between groups. Says where it failed and why: no admin rights, or the person does not allow being added |
+| `add_to_chats` | Adds one person to several groups after you confirm it. In old basic groups the person sees the last 100 messages. Waits 10 seconds between groups. Says where it failed and why: no admin rights, or the person does not allow being added |
 
 ### How it works in practice
 
