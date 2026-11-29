@@ -12,7 +12,8 @@
     "ask": [
       "mcp__tg__fetch_large_file",
       "mcp__tg__send_message",
-      "mcp__tg__forward_messages"
+      "mcp__tg__forward_messages",
+      "mcp__tg__add_to_chats"
     ]
   }
 }

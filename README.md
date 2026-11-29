@@ -39,6 +39,7 @@ The server runs on your machine or your VPS and connects to Telegram as you, ove
 | `fetch_large_file` | Downloads a file over 50 MB after you confirm it. A big file is downloaded over several calls |
 | `send_message` | Sends a message after you confirm it |
 | `forward_messages` | Forwards messages to another chat after you confirm it |
+| `add_to_chats` | Adds one person to several groups after you confirm it. In old basic groups the person sees the last 100 messages. Waits 10 seconds between groups. Says where it failed and why: no admin rights, or the person does not allow being added |
 
 ### How it works in practice
 
@@ -210,7 +211,7 @@ The project's `.claude/settings.json` rules that ask before sending and before d
 ```json
 {
   "permissions": {
-    "ask": ["mcp__tg__send_message", "mcp__tg__forward_messages", "mcp__tg__fetch_large_file"]
+    "ask": ["mcp__tg__send_message", "mcp__tg__forward_messages", "mcp__tg__add_to_chats", "mcp__tg__fetch_large_file"]
   }
 }
 ```
@@ -253,6 +254,7 @@ Or add the server by hand to the config:
   "permissions": [
     { "action": "tg_send_message", "resource": "*", "effect": "ask" },
     { "action": "tg_forward_messages", "resource": "*", "effect": "ask" },
+    { "action": "tg_add_to_chats", "resource": "*", "effect": "ask" },
     { "action": "tg_fetch_large_file", "resource": "*", "effect": "ask" }
   ]
 }
@@ -286,7 +288,7 @@ mcp_servers:
     trust: untrusted
 ```
 
-Read-only tools then run without questions — the server marks them with a `readOnlyHint` annotation. `send_message`, `forward_messages` and `fetch_large_file` ask every time: Allow Once, Allow Session or Allow Always. "Allow Always" writes the tool to `command_allowlist` in the same file — remove that line to revoke it.
+Read-only tools then run without questions — the server marks them with a `readOnlyHint` annotation. `send_message`, `forward_messages`, `add_to_chats` and `fetch_large_file` ask every time: Allow Once, Allow Session or Allow Always. "Allow Always" writes the tool to `command_allowlist` in the same file — remove that line to revoke it.
 
 4. Restart Hermes, or run `/reload-mcp` in an open session.
 
@@ -296,13 +298,13 @@ Ask the agent: "Show my recent Telegram chats". It calls `list_dialogs` and show
 
 ## Permissions
 
-The agent sends and forwards messages only after you confirm it. Tools are separated by annotations: every tool that only reads — listing chats, saving the archive, transcription, text and file recognition — carries a `readOnlyHint` annotation, so agents run it without questions. `send_message`, `forward_messages` and `fetch_large_file` carry no annotation: agents that respect the hint, such as Hermes, ask for confirmation on every call. The annotation is only a hint: an agent that ignores it, such as OpenCode, needs explicit approval rules, as in the guide above.
+The agent sends and forwards messages only after you confirm it. Tools are separated by annotations: every tool that only reads — listing chats, saving the archive, transcription, text and file recognition — carries a `readOnlyHint` annotation, so agents run it without questions. `send_message`, `forward_messages`, `add_to_chats` and `fetch_large_file` carry no annotation: agents that respect the hint, such as Hermes, ask for confirmation on every call. The annotation is only a hint: an agent that ignores it, such as OpenCode, needs explicit approval rules, as in the guide above.
 
-In Claude Code, `.claude/settings.json` takes care of this: it allows reading, saving and recognizing chats without asking, and sets an `ask` rule on sending and forwarding. Claude Code shows the text and the chat every time and waits for your "yes". Do not move `send_message` or `forward_messages` to `allow`.
+In Claude Code, `.claude/settings.json` takes care of this: it allows reading, saving and recognizing chats without asking, and sets an `ask` rule on sending, forwarding and adding people to chats. Claude Code shows the text and the chat every time and waits for your "yes". Do not move `send_message`, `forward_messages` or `add_to_chats` to `allow`.
 
 `fetch_large_file` works the same way, through `ask`: a file over 50 MB is downloaded only if you agree. This keeps the agent from filling the disk and spending time on a file you do not need.
 
-Claude Desktop asks for permission before every tool, reading ones included. For the reading tools, press **Always allow**; for `send_message` and `forward_messages`, press only **Allow once**, so the app asks every time.
+Claude Desktop asks for permission before every tool, reading ones included. For the reading tools, press **Always allow**; for `send_message`, `forward_messages` and `add_to_chats`, press only **Allow once**, so the app asks every time.
 
 The `.claude/settings.json` rule works only in the project folder. For other folders, add it to `~/.claude/settings.json` as described in step 5. In other agents, set up confirmation for `send_message` the same way.
 
@@ -468,7 +470,7 @@ Check the connection: ask "Show my recent Telegram chats".
 
 ### Confirming sends
 
-As in the local mode, you confirm sends and forwards: the app asks before calling `send_message` and `forward_messages`. Do not set these tools to **Always allow**, or the agent will send without asking.
+As in the local mode, you confirm sends, forwards and adding to chats: the app asks before calling `send_message`, `forward_messages` and `add_to_chats`. Do not set these tools to **Always allow**, or the agent will send without asking.
 
 | App | Asks before sending |
 |---|---|

@@ -177,3 +177,66 @@ def test_fetch_media_survives_a_failed_download(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "ARCHIVE", tmp_path)
     out = asyncio.run(server.fetch_media("Иван", [1, 2]))
     assert "#1: не скачан" in out and "#2: " in out and "2_2.pdf" in out
+
+
+def test_add_to_chats_goes_on_after_errors_and_stops_on_flood(monkeypatch):
+    """One chat's refusal must not stop the rest; a privacy refusal comes as missing_invitees, not an error;
+    a basic group gets the last 100 messages; a broadcast channel is skipped; any flood wait stops at once."""
+    from telethon.errors import ChatAdminRequiredError, FloodWaitError
+    from telethon.tl.functions.messages import AddChatUserRequest
+    from telethon.tl.types import Channel, ChatPhotoEmpty, MissingInvitee
+    from telethon.tl.types.messages import InvitedUsers
+
+    chats = {n: Channel(i, n, ChatPhotoEmpty(), None, megagroup=True) for i, n in enumerate("ABCDEF", 10)}
+    chats["G"] = Chat(20, "G", None, 0, 0, 0)
+    chats["K"] = Channel(21, "K", ChatPhotoEmpty(), None, broadcast=True)
+    missing = {"C": [MissingInvitee(1)], "D": [MissingInvitee(1, premium_would_allow_invite=True)]}
+    calls = []
+
+    class Client:
+        flood_sleep_threshold = 30
+
+        async def __call__(self, req):
+            if isinstance(req, AddChatUserRequest):
+                calls.append(("G", req.fwd_limit))
+                return InvitedUsers(updates=None, missing_invitees=[])
+            title = req.channel.title
+            calls.append(title)
+            if title == "B":
+                raise ChatAdminRequiredError(req)
+            if title == "E":
+                raise FloodWaitError(req, capture=120)
+            return InvitedUsers(updates=None, missing_invitees=missing.get(title, []))
+
+    client = Client()
+
+    async def resolve(client, chat):
+        return USER if chat == "Иван" else chats[chat]
+
+    fake_telegram(monkeypatch, client)
+    monkeypatch.setattr(server, "resolve", resolve)
+    monkeypatch.setattr(server, "PAUSE_S", 0)
+    out = asyncio.run(server.add_to_chats("Иван", list("GKABCDEF")))
+    assert client.flood_sleep_threshold == 0  # else Telethon sleeps through a short wait and goes on
+    assert calls == [("G", 100), "A", "B", "C", "D", "E"]
+    assert "«G»: добавлен" in out and "«K»: не группа" in out and "«A»: добавлен" in out
+    assert "«B»: не добавлен: нет права" in out and "«C»: он запретил себя добавлять" in out and "«D»: его настройки пускают" in out
+    assert "120 с" in out and "Не обработаны: E, F" in out
+
+
+def test_add_to_chats_refuses_a_bot_before_any_invite(monkeypatch):
+    import pytest
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    class Client:
+        async def __call__(self, req):
+            raise AssertionError("no request may be sent for a bot")
+
+    fake_telegram(monkeypatch, Client())
+    monkeypatch.setattr(server, "resolve", lambda client, chat: _ret(User(id=7, first_name="Бот", bot=True)))
+    with pytest.raises(ToolError, match="не человек"):
+        asyncio.run(server.add_to_chats("@bot", ["A"]))
+
+
+async def _ret(value):
+    return value
