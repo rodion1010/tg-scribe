@@ -466,9 +466,9 @@ Check the connection: ask "Show my recent Telegram chats".
 
 ### Confirming sends
 
-The server does not ask for confirmation itself: `send_message` and `forward_messages` send at once. The app shows the confirmation. In claude.ai, set these two tools to **Needs approval** on the connector page. **Always allow** removes the only protection against a send prompted by text in someone else's message.
+As in the local mode, you confirm sends and forwards: the app asks before calling `send_message` and `forward_messages`. Do not set these tools to **Always allow**, or the agent will send without asking.
 
-| App | Asks before `send_message` and `forward_messages` |
+| App | Asks before sending |
 |---|---|
 | claude.ai | not checked yet |
 | Claude Code | not checked yet |
