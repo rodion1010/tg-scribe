@@ -203,3 +203,33 @@ def test_save_draft_keeps_the_users_own_draft(monkeypatch):
     assert saved == []
     asyncio.run(server.save_draft("Иван", "новый", reply_to=7, overwrite=True))
     assert saved[0].message == "новый" and saved[0].reply_to.reply_to_msg_id == 7
+
+
+def test_save_draft_in_topic_checks_that_topics_draft(monkeypatch):
+    """A forum topic has its own draft: the guard reads it, and the draft goes to that topic."""
+    saved = []
+    client = draft_client(None, saved)
+    calls = []
+    plain_call = type(client).__call__
+
+    async def call(self, request):
+        calls.append(type(request).__name__)
+        if type(request).__name__ == "GetForumTopicsByIDRequest":
+            return SimpleNamespace(topics=[SimpleNamespace(draft=DraftMessage("в топике", None))])
+        return await plain_call(self, request)
+
+    type(client).__call__ = call
+    fake_telegram(monkeypatch, client)
+
+    async def resolve_topic(client, entity, topic):
+        return 42, "Релизы"
+
+    monkeypatch.setattr(server, "resolve_topic", resolve_topic)
+    try:
+        asyncio.run(server.save_draft("Иван", "новый", topic="Релизы"))
+        raise AssertionError("must refuse")
+    except server.ToolError as e:
+        assert "в топике" in str(e)
+    asyncio.run(server.save_draft("Иван", "новый", topic="Релизы", overwrite=True))
+    assert saved[0].reply_to.top_msg_id == 42 and saved[0].reply_to.reply_to_msg_id == 42
+    assert "GetPeerDialogsRequest" not in calls

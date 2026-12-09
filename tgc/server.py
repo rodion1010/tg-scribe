@@ -5,7 +5,7 @@ import time
 from telethon import errors
 from telethon.errors import FloodWaitError, PeerFloodError, RPCError
 from telethon.tl.functions.channels import InviteToChannelRequest
-from telethon.tl.functions.messages import AddChatUserRequest, GetDialogFiltersRequest, GetPeerDialogsRequest, SaveDraftRequest, SendMessageRequest
+from telethon.tl.functions.messages import AddChatUserRequest, GetDialogFiltersRequest, GetForumTopicsByIDRequest, GetPeerDialogsRequest, SaveDraftRequest, SendMessageRequest
 from telethon.tl.types import Channel, Chat, InputDialogPeer, InputReplyToMessage, InputRichMessageMarkdown, UpdateShortSentMessage, User
 from telethon.utils import get_display_name, get_peer_id
 
@@ -265,19 +265,25 @@ async def send_message(chat: str, text: str, reply_to: int | None = None, rich: 
 
 
 @mcp.tool()
-async def save_draft(chat: str, text: str, reply_to: int | None = None, rich: bool = False, overwrite: bool = False) -> str:
+async def save_draft(chat: str, text: str, reply_to: int | None = None, rich: bool = False, overwrite: bool = False,
+                     topic: str | None = None) -> str:
     """Кладёт текст черновиком в поле ввода чата, не отправляя: пользователь поправит его в Telegram и отправит сам.
     Для «напиши черновик», «напиши в тг, но не отправляй», «я сам отправлю». Разметка и rich — как в send_message.
-    Если в чате уже есть черновик, не трогает его без overwrite=True: это может быть текст, который пользователь набирал сам."""
+    Если в чате уже есть черновик, не трогает его без overwrite=True: это может быть текст, который пользователь набирал сам.
+    topic — топик форума (id или часть названия): черновик ляжет в поле ввода этого топика."""
     async with telegram() as client:
         entity = await resolve(client, chat)
         peer = await client.get_input_entity(entity)
+        tid = (await resolve_topic(client, entity, topic))[0] if topic else None
         if not overwrite:
-            old = (await client(GetPeerDialogsRequest([InputDialogPeer(peer)]))).dialogs[0].draft
+            if tid:  # each topic keeps its own draft
+                old = (await client(GetForumTopicsByIDRequest(peer, [tid]))).topics[0].draft
+            else:
+                old = (await client(GetPeerDialogsRequest([InputDialogPeer(peer)]))).dialogs[0].draft
             if getattr(old, "message", None) or getattr(old, "rich_message", None):
                 raise ToolError(f"В «{get_display_name(entity)}» уже есть черновик: «{old.message[:200] or 'с расширенным форматированием'}». "
                                 "Покажи его пользователю; заменить — только с его согласия, overwrite=True")
-        reply = InputReplyToMessage(reply_to) if reply_to else None
+        reply = InputReplyToMessage(reply_to or tid, top_msg_id=tid) if reply_to or tid else None
         if rich:
             request = SaveDraftRequest(peer, "", reply_to=reply, rich_message=InputRichMessageMarkdown(text))
         else:

@@ -319,7 +319,7 @@ Some supergroups are forums: the chat is split into topics. `list_topics` shows 
 
 - To read one topic, the agent calls `sync_chat` with `topic` — a topic id or part of its title, named the same way as a chat. Example: "What did they answer about GPT Model Hub this week?" → `sync_chat` with `days=7` and `topic="GPT Model Hub"`.
 - A topic is saved to its own folder inside the chat's folder: `archive/<chat>/<topic>__<id>/`. A topic sync never touches the chat's own files.
-- `transcribe`, `ocr_photos`, `read_files`, `fetch_media`, `fetch_large_file` and `describe_media` take the same `topic` when they work with topic messages, so voice, photos and files land in the topic's folder.
+- `transcribe`, `ocr_photos`, `read_files`, `fetch_media`, `fetch_large_file`, `describe_media` and `save_draft` take the same `topic` when they work with topic messages, so voice, photos and files land in the topic's folder.
 - Without `topic` the whole forum is saved, all topics mixed in the chat's own files.
 
 ## Proxy
