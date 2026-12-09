@@ -7,7 +7,8 @@
       "mcp__tg__ocr_photos",
       "mcp__tg__fetch_media",
       "mcp__tg__read_files",
-      "mcp__tg__describe_media"
+      "mcp__tg__describe_media",
+      "mcp__tg__save_draft"
     ],
     "ask": [
       "mcp__tg__fetch_large_file",
