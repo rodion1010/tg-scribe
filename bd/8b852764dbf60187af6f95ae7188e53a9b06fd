@@ -1,0 +1,25 @@
+README.md
+  s_cfedf876eb81d4::t_3ff6907049a223 322
+README.ru.md
+  s_cfedf876eb81d4::t_3ad9a0a48c1ac5 322
+tests/test_server.py
+  s_cfedf876eb81d4::t_b0e36182256cee 206-235
+tgc/server.py
+  s_cfedf876eb81d4::t_e4c634a46e40ca 8,268-269,272-273,277,279-282,286
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "bd8b852764dbf60187af6f95ae7188e53a9b06fd",
+  "prompts": {},
+  "sessions": {
+    "s_cfedf876eb81d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "77067b06-29a9-40e3-943f-2cd411ee3f4c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Rodion <66273196+rodion1010@users.noreply.github.com>"
+    }
+  }
+}
