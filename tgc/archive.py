@@ -14,7 +14,7 @@ from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 
 from telethon.errors import FloodWaitError, RPCError
-from telethon.tl.functions.messages import TranscribeAudioRequest
+from telethon.tl.functions.messages import GetRichMessageRequest, TranscribeAudioRequest
 from telethon.tl.types import MessageService
 from telethon.utils import get_display_name, get_peer_id
 
@@ -509,8 +509,94 @@ def media_kind(msg):
     return None
 
 
+# Rich messages (Telegram's rich editor) carry no plain text: their blocks are written out as markdown.
+WRAP = {"TextBold": "**", "TextItalic": "_", "TextStrike": "~~", "TextFixed": "`", "TextSpoiler": "||", "TextMarked": "=="}
+MEDIA = {"PageBlockPhoto": "фото", "PageBlockVideo": "видео", "PageBlockAudio": "аудио", "PageBlockDocument": "файл",
+         "PageBlockCollage": "коллаж", "PageBlockSlideshow": "слайдшоу", "PageBlockMap": "карта", "PageBlockEmbed": "встройка"}
+
+
+def rich_text(t):
+    """RichText -> one markdown string; an unknown kind falls back to its inner text."""
+    if t is None or isinstance(t, str):
+        return t or ""
+    kind = type(t).__name__
+    if kind == "TextConcat":
+        return "".join(map(rich_text, t.texts))
+    if kind == "TextMath":
+        return f"${t.source}$"
+    if kind == "TextCustomEmoji":
+        return t.alt or ""
+    inner = rich_text(getattr(t, "text", None))
+    if kind == "TextUrl":
+        return f"[{inner}]({t.url})"
+    if kind in WRAP and inner:
+        return f"{WRAP[kind]}{inner}{WRAP[kind]}"
+    return inner
+
+
+def rich_lines(blocks):
+    """PageBlocks -> markdown lines."""
+    out = []
+    for b in blocks:
+        kind = type(b).__name__
+        if kind.startswith("PageBlockHeading") or kind in ("PageBlockTitle", "PageBlockHeader", "PageBlockSubtitle", "PageBlockSubheader"):
+            level = int(kind[-1]) if kind[-1].isdigit() else 1 if kind == "PageBlockTitle" else 2
+            out.append(f"{'#' * level} {rich_text(b.text)}")
+        elif kind == "PageBlockTable":
+            if title := rich_text(b.title):  # an untitled table carries TextEmpty
+                out.append(title)
+            for i, row in enumerate(b.rows):
+                out.append("| " + " | ".join(" ".join(rich_text(c.text).split()).replace("|", "\\|") for c in row.cells) + " |")
+                if i == 0:
+                    out.append("|" + "---|" * len(row.cells))
+        elif kind in ("PageBlockList", "PageBlockOrderedList"):
+            for n, item in enumerate(b.items, (getattr(b, "start", None) or 1)):
+                mark = "-" if kind == "PageBlockList" else f"{getattr(item, 'num', None) or n}."
+                if item.checkbox:
+                    mark += " [x]" if item.checked else " [ ]"
+                body = rich_text(item.text).splitlines() if hasattr(item, "text") else rich_lines(item.blocks)
+                out += [f"{mark} {body[0] if body else ''}"] + [f"  {line}" for line in body[1:]]
+        elif kind in ("PageBlockBlockquote", "PageBlockPullquote"):
+            out += [f"> {line}" for line in rich_text(b.text).splitlines()]
+        elif kind == "PageBlockBlockquoteBlocks":
+            out += [f"> {line}" for line in rich_lines(b.blocks)]
+        elif kind == "PageBlockDetails":
+            out += [f"▸ {rich_text(b.title)}"] + [f"  {line}" for line in rich_lines(b.blocks)]
+        elif kind == "PageBlockPreformatted":
+            out += [f"```{b.language or ''}", *rich_text(b.text).splitlines(), "```"]
+        elif kind == "PageBlockMath":
+            out.append(f"$${b.source}$$")
+        elif kind == "PageBlockDivider":
+            out.append("---")
+        elif kind in MEDIA:
+            caption = rich_text(getattr(getattr(b, "caption", None), "text", None))
+            out.append(f"[{MEDIA[kind]}{': ' + caption if caption else ''}]")
+        elif hasattr(b, "blocks"):
+            out += rich_lines(b.blocks)
+        elif hasattr(b, "text"):
+            out += rich_text(b.text).splitlines()
+    return out
+
+
+async def full_rich(client, entity, msg):
+    """A long rich message arrives cut (part); the whole one is fetched separately."""
+    rich = getattr(msg, "rich_message", None)
+    if not (rich and rich.part):
+        return
+    try:
+        r = await client(GetRichMessageRequest(entity, msg.id))
+    except FloodWaitError:
+        raise
+    except RPCError:  # the cut message is still archived, marked as cut
+        return
+    msg.rich_message = next((m.rich_message for m in r.messages if m.id == msg.id and getattr(m, "rich_message", None)), rich)
+
+
 def describe(msg, transcript=None):
     tags, text = [], msg.message or ""
+    rich = getattr(msg, "rich_message", None)
+    if rich and not text:
+        text = "\n".join(rich_lines(rich.blocks) + (["[сообщение обрезано Telegram]"] if rich.part else []))
     if is_voice(msg):
         dur = int(msg.file.duration or 0)
         label = f"{'голосовое' if msg.voice else 'кружок'} {dur // 60}:{dur % 60:02}"
@@ -689,6 +775,7 @@ async def sync_chat(client, entity, days=None, topic=None, root=ARCHIVE):
                                 pass
                         voiced += transcript is not None
                         unvoiced += transcript is None
+                    await full_rich(client, entity, msg)
                     line = describe(msg, transcript)
                     kind = media_kind(msg)
                     later = msg.document and MAX_AUTO_FILE < msg.file.size <= MAX_FILE  # left for read_files
@@ -716,6 +803,7 @@ async def sync_chat(client, entity, days=None, topic=None, root=ARCHIVE):
                         break
                     if isinstance(msg, MessageService):
                         continue
+                    await full_rich(client, entity, msg)
                     buf.setdefault(f"{msg.date.astimezone():%Y-%m}", []).append(describe(msg))
                     old += 1
                     if old % FLUSH_EVERY == 0:

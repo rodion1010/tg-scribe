@@ -586,3 +586,32 @@ def test_archive_read_survives_non_utf8_text(tmp_path):
     (tmp_path / "Иван__1" / "media").mkdir(parents=True)
     (tmp_path / "Иван__1" / "media" / "8_смета.txt").write_bytes("Итого: 1500".encode("cp1251"))
     assert "1500" in read_archive(tmp_path, "Иван__1/media/8_смета.txt")
+
+
+def test_rich_message_is_archived_as_markdown():
+    """A rich message has no plain text: without this its line in the archive is empty."""
+    from datetime import datetime, timezone
+    from telethon.tl.types import (
+        Message, PageBlockHeading2, PageBlockList, PageBlockParagraph, PageBlockTable, PageListItemText, PageTableCell,
+        PageTableRow, PeerUser, RichMessage, TextBold, TextConcat, TextEmpty, TextPlain, TextUrl,
+    )
+    from tgc.archive import describe
+
+    def cell(x):
+        return PageTableCell(text=TextPlain(x))
+
+    rich = RichMessage(blocks=[
+        PageBlockHeading2(TextPlain("Итоги")),
+        PageBlockTable(title=TextEmpty(), rows=[PageTableRow([cell("Сервис"), cell("Доля")]), PageTableRow([cell("a|b"), cell("34%")])]),
+        PageBlockList([PageListItemText(TextPlain("готово"), checkbox=True, checked=True), PageListItemText(TextPlain("нет"), checkbox=True)]),
+        PageBlockParagraph(TextConcat([TextBold(TextPlain("жирно")), TextPlain(" и "), TextUrl(TextPlain("ссылка"), "https://x.ru", 0)])),
+    ], photos=[], documents=[], part=True)
+    msg = Message(5, PeerUser(1), datetime(2026, 12, 9, tzinfo=timezone.utc), "", out=True, rich_message=rich)
+    lines = describe(msg).splitlines()
+    assert lines[0].endswith("Я: ## Итоги")
+    assert lines[1:] == [
+        "  | Сервис | Доля |", "  |---|---|", "  | a\\|b | 34% |",
+        "  - [x] готово", "  - [ ] нет",
+        "  **жирно** и [ссылка](https://x.ru)",
+        "  [сообщение обрезано Telegram]",
+    ]
