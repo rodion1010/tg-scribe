@@ -1,0 +1,19 @@
+tgc/server.py
+  s_cfedf876eb81d4::t_9e4c698b0f9ec8 58-59,270
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "552447e7069dea756af89afec84c2043df7481b3",
+  "prompts": {},
+  "sessions": {
+    "s_cfedf876eb81d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "77067b06-29a9-40e3-943f-2cd411ee3f4c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Rodion <66273196+rodion1010@users.noreply.github.com>"
+    }
+  }
+}
