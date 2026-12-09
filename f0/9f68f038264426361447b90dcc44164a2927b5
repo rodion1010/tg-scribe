@@ -1,0 +1,21 @@
+tests/test_archive.py
+  s_cfedf876eb81d4::t_c8e8e679e73b39 412-441
+tgc/archive.py
+  s_cfedf876eb81d4::t_7bf556f634d56d 14,356-438,441-443,622,650
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f09f68f038264426361447b90dcc44164a2927b5",
+  "prompts": {},
+  "sessions": {
+    "s_cfedf876eb81d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "77067b06-29a9-40e3-943f-2cd411ee3f4c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Rodion <66273196+rodion1010@users.noreply.github.com>"
+    }
+  }
+}
