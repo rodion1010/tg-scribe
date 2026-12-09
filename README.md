@@ -37,7 +37,8 @@ The server runs on your machine or your VPS and connects to Telegram as you, ove
 | `archive_grep` | Searches the saved archive, messages and file texts, for a string: up to 100 matches |
 | `describe_media` | Saves a short description of a photo or a file to the archive |
 | `fetch_large_file` | Downloads a file over 50 MB after you confirm it. A big file is downloaded over several calls |
-| `send_message` | Sends a message after you confirm it |
+| `send_message` | Sends a message after you confirm it. `rich=True` sends Telegram's rich formatting: headings, tables, checklists, formulas. Needs Telegram Premium |
+| `save_draft` | Puts the text into the chat's input field without sending it, so you edit and send it yourself in Telegram. Does not replace a draft that is already there |
 | `forward_messages` | Forwards messages to another chat after you confirm it |
 | `add_to_chats` | Adds one person to several groups after you confirm it. In old basic groups the person sees the last 100 messages. Waits 10 seconds between groups. Says where it failed and why: no admin rights, or the person does not allow being added |
 
@@ -211,6 +212,7 @@ The project's `.claude/settings.json` rules that ask before sending and before d
 ```json
 {
   "permissions": {
+    "allow": ["mcp__tg__save_draft"],
     "ask": ["mcp__tg__send_message", "mcp__tg__forward_messages", "mcp__tg__add_to_chats", "mcp__tg__fetch_large_file"]
   }
 }
@@ -322,7 +324,7 @@ Some supergroups are forums: the chat is split into topics. `list_topics` shows 
 
 - To read one topic, the agent calls `sync_chat` with `topic` — a topic id or part of its title, named the same way as a chat. Example: "What did they answer about GPT Model Hub this week?" → `sync_chat` with `days=7` and `topic="GPT Model Hub"`.
 - A topic is saved to its own folder inside the chat's folder: `archive/<chat>/<topic>__<id>/`. A topic sync never touches the chat's own files.
-- `transcribe`, `ocr_photos`, `read_files`, `fetch_media`, `fetch_large_file` and `describe_media` take the same `topic` when they work with topic messages, so voice, photos and files land in the topic's folder.
+- `transcribe`, `ocr_photos`, `read_files`, `fetch_media`, `fetch_large_file`, `describe_media` and `save_draft` take the same `topic` when they work with topic messages, so voice, photos and files land in the topic's folder.
 - Without `topic` the whole forum is saved, all topics mixed in the chat's own files.
 
 ## Proxy

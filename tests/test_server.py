@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from telethon.tl.types import (
     Chat, DialogFilter, DialogFilterDefault, Document, DocumentAttributeFilename, InputPeerChat, Message, MessageMediaDocument,
-    PeerUser, TextWithEntities, User,
+    DraftMessage, PeerUser, TextWithEntities, UpdateShortSentMessage, User,
 )
 from telethon.utils import get_peer_id
 
@@ -240,3 +240,82 @@ def test_add_to_chats_refuses_a_bot_before_any_invite(monkeypatch):
 
 async def _ret(value):
     return value
+
+
+def test_send_message_rich_sends_markdown_to_server(monkeypatch):
+    """rich=True leaves the markdown unparsed: the server builds tables and headings from it."""
+    sent = []
+
+    class Client:
+        async def get_input_entity(self, entity):
+            return InputPeerChat(5)
+
+        async def __call__(self, request):
+            sent.append(request)
+            return UpdateShortSentMessage(out=True, id=10, pts=0, pts_count=0, date=None)  # the short reply Telethon's helper can't parse
+
+    fake_telegram(monkeypatch, Client())
+    out = asyncio.run(server.send_message("Иван", "| a | b |\n|---|---|\n| 1 | 2 |", reply_to=7, rich=True))
+    req = sent[0]
+    assert req.message == "" and req.rich_message.markdown.startswith("| a | b |") and req.reply_to.reply_to_msg_id == 7
+    assert "#10" in out
+
+
+def draft_client(draft, saved):
+    class Client:
+        async def get_input_entity(self, entity):
+            return InputPeerChat(5)
+
+        async def _parse_message_text(self, text, mode):
+            return text, []
+
+        async def __call__(self, request):
+            if type(request).__name__ == "GetPeerDialogsRequest":
+                return SimpleNamespace(dialogs=[SimpleNamespace(draft=draft)])
+            saved.append(request)
+            return True
+    return Client()
+
+
+def test_save_draft_keeps_the_users_own_draft(monkeypatch):
+    """A draft the user typed by hand is never replaced silently; with overwrite=True it is."""
+    saved = []
+    fake_telegram(monkeypatch, draft_client(DraftMessage("мой текст", None), saved))
+    try:
+        asyncio.run(server.save_draft("Иван", "новый"))
+        raise AssertionError("must refuse")
+    except server.ToolError as e:
+        assert "мой текст" in str(e)
+    assert saved == []
+    asyncio.run(server.save_draft("Иван", "новый", reply_to=7, overwrite=True))
+    assert saved[0].message == "новый" and saved[0].reply_to.reply_to_msg_id == 7
+
+
+def test_save_draft_in_topic_checks_that_topics_draft(monkeypatch):
+    """A forum topic has its own draft: the guard reads it, and the draft goes to that topic."""
+    saved = []
+    client = draft_client(None, saved)
+    calls = []
+    plain_call = type(client).__call__
+
+    async def call(self, request):
+        calls.append(type(request).__name__)
+        if type(request).__name__ == "GetForumTopicsByIDRequest":
+            return SimpleNamespace(topics=[SimpleNamespace(draft=DraftMessage("в топике", None))])
+        return await plain_call(self, request)
+
+    type(client).__call__ = call
+    fake_telegram(monkeypatch, client)
+
+    async def resolve_topic(client, entity, topic):
+        return 42, "Релизы"
+
+    monkeypatch.setattr(server, "resolve_topic", resolve_topic)
+    try:
+        asyncio.run(server.save_draft("Иван", "новый", topic="Релизы"))
+        raise AssertionError("must refuse")
+    except server.ToolError as e:
+        assert "в топике" in str(e)
+    asyncio.run(server.save_draft("Иван", "новый", topic="Релизы", overwrite=True))
+    assert saved[0].reply_to.top_msg_id == 42 and saved[0].reply_to.reply_to_msg_id == 42
+    assert "GetPeerDialogsRequest" not in calls
