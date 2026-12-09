@@ -5,8 +5,8 @@ import time
 from telethon import errors
 from telethon.errors import FloodWaitError, PeerFloodError, RPCError
 from telethon.tl.functions.channels import InviteToChannelRequest
-from telethon.tl.functions.messages import AddChatUserRequest, GetDialogFiltersRequest
-from telethon.tl.types import Channel, Chat, User
+from telethon.tl.functions.messages import AddChatUserRequest, GetDialogFiltersRequest, SendMessageRequest
+from telethon.tl.types import Channel, Chat, InputReplyToMessage, InputRichMessageMarkdown, UpdateShortSentMessage, User
 from telethon.utils import get_display_name, get_peer_id
 
 from mcp.server.mcpserver import MCPServer
@@ -240,13 +240,24 @@ async def describe_media(chat: str, id: int, text: str, topic: str | None = None
 
 
 @mcp.tool()
-async def send_message(chat: str, text: str, reply_to: int | None = None) -> str:
+async def send_message(chat: str, text: str, reply_to: int | None = None, rich: bool = False) -> str:
     """Отправляет сообщение от имени пользователя. Только после того, как пользователь увидел текст.
     text разбирается как markdown Telethon: [текст](url) — ссылка, **жирный**, __курсив__, `код`.
-    Эти символы в обычном тексте тоже сработают как разметка."""
+    Эти символы в обычном тексте тоже сработают как разметка.
+    rich=True — расширенное форматирование Telegram (нужен Premium), markdown разбирает сервер Telegram:
+    заголовки # … ######, таблицы | a | b | со строкой |---|:---:| (до 20 столбцов, в ячейках только инлайн-стили),
+    списки - / 1., чеклисты - [ ] / - [x], цитаты >, блоки кода ```, формулы $…$ и $$…$$, ~~зачёркнутый~~,
+    ==выделение==, ||спойлер||, разделитель ---, сноски [^1], <details><summary>…</summary>…</details>,
+    картинки ![](https://…). До 32 768 символов и 500 блоков."""
     async with telegram() as client:
         entity = await resolve(client, chat)
-        msg = await client.send_message(entity, text, reply_to=reply_to)
+        if rich:  # Telethon's send_message has no rich_message, so the raw request
+            request = SendMessageRequest(await client.get_input_entity(entity), "", rich_message=InputRichMessageMarkdown(text),
+                                         reply_to=InputReplyToMessage(reply_to) if reply_to else None)
+            result = await client(request)
+            msg = result if isinstance(result, UpdateShortSentMessage) else client._get_response_message(request, result, entity)
+        else:
+            msg = await client.send_message(entity, text, reply_to=reply_to)
     return f"Отправлено в «{get_display_name(entity)}», #{msg.id}"
 
 

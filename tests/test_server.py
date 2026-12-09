@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from telethon.tl.types import (
     Chat, DialogFilter, DialogFilterDefault, Document, DocumentAttributeFilename, InputPeerChat, Message, MessageMediaDocument,
-    PeerUser, TextWithEntities, User,
+    PeerUser, TextWithEntities, UpdateShortSentMessage, User,
 )
 from telethon.utils import get_peer_id
 
@@ -154,3 +154,22 @@ def test_add_to_chats_refuses_a_bot_before_any_invite(monkeypatch):
 
 async def _ret(value):
     return value
+
+
+def test_send_message_rich_sends_markdown_to_server(monkeypatch):
+    """rich=True leaves the markdown unparsed: the server builds tables and headings from it."""
+    sent = []
+
+    class Client:
+        async def get_input_entity(self, entity):
+            return InputPeerChat(5)
+
+        async def __call__(self, request):
+            sent.append(request)
+            return UpdateShortSentMessage(out=True, id=10, pts=0, pts_count=0, date=None)  # the short reply Telethon's helper can't parse
+
+    fake_telegram(monkeypatch, Client())
+    out = asyncio.run(server.send_message("Иван", "| a | b |\n|---|---|\n| 1 | 2 |", reply_to=7, rich=True))
+    req = sent[0]
+    assert req.message == "" and req.rich_message.markdown.startswith("| a | b |") and req.reply_to.reply_to_msg_id == 7
+    assert "#10" in out
