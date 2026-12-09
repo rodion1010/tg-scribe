@@ -1,8 +1,11 @@
 import asyncio
+import codecs
 import html
 import io
 import re
+import secrets
 import subprocess
+import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
@@ -63,6 +66,69 @@ def topic_dir(root: Path, chat_id: int, chat_title: str, topic_id: int, topic_ti
 
 def month_files(path: Path):
     return sorted(path.glob("????-??.md"))
+
+
+# --- archive access for agents that cannot read the disk -----------------
+
+READ_CHARS = 40_000  # ~25k tokens of Cyrillic at worst: one archive_read answer stays under the client's tool-result cap
+GREP_LIMIT = 100
+GREP_WINDOW = 300  # a long line (a whole xlsx row, a file's text) is cut to this around the match
+
+
+def archive_path(root: Path, path: str) -> Path:
+    """A path inside the archive. Resolved first, so "..", a symlink or an absolute path cannot leave it."""
+    p = (root / path).resolve()
+    if not p.is_relative_to(root.resolve()):
+        raise ValueError(f"{path}: вне архива")
+    return p
+
+
+def wrap(body: str) -> str:
+    """Marks where archive data starts and ends; a hint for the model, not a guarantee: the data can contain anything."""
+    tag = secrets.token_hex(3)
+    return f"<archive-data id={tag}>\n{body}\n</archive-data id={tag}>"
+
+
+def read_archive(root: Path, path: str, offset: int = 0) -> str:
+    """Up to READ_CHARS characters of an archive file from offset (in characters); a long line goes on in the next call."""
+    try:
+        f = archive_path(root, path)
+    except ValueError as e:
+        return str(e)
+    if not f.is_file():
+        return f"{path}: нет такого файла"
+    if f.suffix not in (".md", ".txt"):  # media/ holds downloaded files, often binary
+        return f"{path}: не текст архива; текст файла — read_files, затем text/<id>.txt"
+    text = f.read_text(encoding="utf-8", errors="replace")  # a .txt from the chat in media/ may be cp1251
+    offset = max(0, offset)
+    end = min(offset + READ_CHARS, len(text))
+    if end < len(text):
+        cut = text.rfind("\n", offset, end)
+        end = cut + 1 if cut >= offset else end  # one line longer than the limit is cut inside, not skipped
+    more = f"\nпродолжение: offset={end}" if end < len(text) else ""
+    return wrap(text[offset:end]) + more
+
+
+def grep_archive(root: Path, needle: str, base: Path | None = None) -> str:
+    """Case-insensitive substring over month files and file texts, newest month first; stops at the 101st match."""
+    needle = needle.lower()
+    if not needle.strip():
+        return "пустой запрос"
+    base = base or root
+    files = sorted((f for f in base.rglob("*") if f.is_file() and f.parent.name != "media" and (f.suffix == ".md" or f.parent.name == "text")), reverse=True)
+    out = []
+    for f in files:
+        for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            i = line.lower().find(needle)
+            if i < 0:
+                continue
+            if len(out) == GREP_LIMIT:
+                return wrap("\n".join(out)) + f"\nнайдено больше {GREP_LIMIT}, уточни запрос"
+            if len(line) > GREP_WINDOW:
+                start = max(0, i - GREP_WINDOW // 2)
+                line = ("…" if start else "") + line[start : start + GREP_WINDOW] + ("…" if start + GREP_WINDOW < len(line) else "")
+            out.append(f"{f.relative_to(root)}:{n}: {line}")
+    return wrap("\n".join(out)) if out else "ничего не найдено"
 
 
 def id_range(path: Path) -> tuple[int, int]:
@@ -198,6 +264,96 @@ def textutil(data: bytes, ext: str) -> str:
     if r.returncode or (r.stderr.strip() and not r.stdout.strip()):  # textutil can exit 0 on a read error
         raise Unreadable(f"textutil: {r.stderr.decode('utf-8', 'replace').strip()}")
     return r.stdout.decode("utf-8", "replace")
+
+
+# --- the same readers on Linux -------------------------------------------
+
+MAX_PIXELS = 40_000_000  # a decoded image above this is refused: a small file can unpack into gigabytes
+TOOL_TIMEOUT_S = 60
+OCR_BUDGET_S = 120  # scanned pages of one PDF; leaves room in the 200 s call budget
+
+
+def tesseract_text(data: bytes) -> list[str]:
+    """Text on an image via tesseract. HEIC and any other Pillow format is turned into PNG first."""
+    from PIL import Image, ImageOps, UnidentifiedImageError
+    from pillow_heif import register_heif_opener
+
+    register_heif_opener()
+    try:
+        img = Image.open(io.BytesIO(data))
+        if img.width * img.height > MAX_PIXELS:
+            raise Unreadable(f"image: {img.width}x{img.height} px")
+        img = ImageOps.exif_transpose(img).convert("L")  # a phone photo lies on its side until EXIF turns it
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as e:
+        raise Unreadable(f"image: {e}") from e
+    png = io.BytesIO()
+    img.save(png, "PNG")
+    try:  # no tesseract installed is not a broken file: FileNotFoundError leaves it for a retry
+        r = subprocess.run(["tesseract", "stdin", "stdout", "-l", "rus+eng"], input=png.getvalue(), capture_output=True,
+                           timeout=TOOL_TIMEOUT_S)
+    except subprocess.TimeoutExpired as e:
+        raise Unreadable("tesseract: timeout") from e
+    if r.returncode:
+        raise Unreadable(f"tesseract: {r.stderr.decode('utf-8', 'replace').strip()}")
+    return [s for line in r.stdout.decode("utf-8", "replace").splitlines() if (s := " ".join(line.split()))]
+
+
+def pdfium_text(data: bytes) -> tuple[str, str]:
+    """pdf_text via pdfium: the text layer, and a page without one rendered and read with tesseract."""
+    import pypdfium2 as pdfium
+
+    try:
+        doc = pdfium.PdfDocument(data)
+    except pdfium.PdfiumError as e:  # broken or password-protected
+        raise Unreadable("PDF") from e
+    try:
+        pages, ocr, deadline = [], 0, time.monotonic() + OCR_BUDGET_S
+        for i in range(len(doc)):
+            page = doc[i]
+            text = JUNK.sub("", page.get_textpage().get_text_range())
+            # shortcut: scanned pages past MAX_OCR_PAGES or OCR_BUDGET_S stay unread; OCR on demand if long scans show up.
+            if not text.strip() and ocr < MAX_OCR_PAGES and time.monotonic() < deadline:
+                w, h = page.get_size()
+                png = io.BytesIO()
+                page.render(scale=min(3, 3000 / max(w, h, 1))).to_pil().save(png, "PNG")  # as on macOS: ~200 dpi, ≤ 3000 px
+                text = "\n".join(tesseract_text(png.getvalue()))
+                ocr += 1
+            pages.append(text)
+        return "\n".join(pages), f", {len(doc)} стр." + (", скан" if ocr else "")
+    finally:
+        doc.close()
+
+
+def linux_word_text(data: bytes, ext: str) -> str:
+    """textutil's job on Linux: doc via antiword, rtf via striprtf (unrtf garbles Cyrillic)."""
+    if ext == "rtf":
+        from striprtf.striprtf import rtf_to_text
+
+        if not data.lstrip().startswith(b"{\\rtf"):
+            raise Unreadable("rtf: no RTF header")
+        cp = re.search(rb"\\ansicpg(\d+)", data[:4096])
+        enc = f"cp{int(cp.group(1))}" if cp else "cp1252"
+        try:
+            codecs.lookup(enc)
+        except LookupError:
+            enc = "cp1252"
+        return rtf_to_text(data.decode("latin-1"), encoding=enc, errors="replace")
+    if not data.startswith(WORD_BINARY):  # plain text saved as .doc: textutil reads it, antiword refuses it
+        return decode(data)
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / "in.doc"
+        src.write_bytes(data)
+        try:
+            r = subprocess.run(["antiword", "-m", "UTF-8.txt", str(src)], capture_output=True, timeout=TOOL_TIMEOUT_S)
+        except subprocess.TimeoutExpired as e:
+            raise Unreadable("antiword: timeout") from e
+    if r.returncode:
+        raise Unreadable(f"antiword: {r.stderr.decode('utf-8', 'replace').strip()}")
+    return r.stdout.decode("utf-8", "replace")
+
+
+if sys.platform == "linux":  # same names, Linux tools: callers do not care which OS reads the file
+    recognize, pdf_text, textutil = tesseract_text, pdfium_text, linux_word_text
 
 
 def zip_part(z: zipfile.ZipFile, name: str) -> str:

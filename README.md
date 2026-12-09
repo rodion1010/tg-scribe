@@ -2,9 +2,9 @@
 
 English | [Русский](README.ru.md)
 
-A local MCP server for macOS and Windows that gives an AI agent, such as Claude Code, access to your Telegram account. The agent saves your chats as Markdown files on disk and works with them: searches, analyzes, summarizes, drafts replies.
+An MCP server for macOS, Windows and Linux that gives an AI agent, such as Claude Code, access to your Telegram account. The agent saves your chats as Markdown files on disk and works with them: searches, analyzes, summarizes, drafts replies.
 
-The server runs on your machine and connects to Telegram as you, over the official MTProto protocol. It uses the Telethon library and your own `api_id`. Text on photos and reading PDF, doc and rtf use Apple Vision, PDFKit and textutil, so these features need a Mac; everything else — login, archive, search, sending, forwarding, proxy — works on Windows too.
+The server runs on your machine or your VPS and connects to Telegram as you, over the official MTProto protocol. It uses the Telethon library and your own `api_id`. Text on photos and reading PDF, doc and rtf use Apple Vision, PDFKit and textutil on a Mac, and tesseract, pdfium and antiword on Linux; Windows lacks these features, everything else — login, archive, search, sending, forwarding, proxy — works there too. You can also run the server on your own VPS and reach it from your phone: see [Server mode](#server-mode).
 
 ## Contents
 
@@ -17,6 +17,7 @@ The server runs on your machine and connects to Telegram as you, over the offici
 - [Choosing a chat](#choosing-a-chat)
 - [Forum topics](#forum-topics)
 - [Proxy](#proxy)
+- [Server mode](#server-mode)
 - [Limits and risks](#limits-and-risks)
 - [Development](#development)
 - [License](#license)
@@ -29,9 +30,11 @@ The server runs on your machine and connects to Telegram as you, over the offici
 | `list_topics` | Shows the topics of a forum chat: id and title |
 | `sync_chat` | Saves a chat to the archive: the last N days or the whole history. Later calls add new messages. `topic` saves only one forum topic |
 | `transcribe` | Transcribes voice and video messages. Needs Telegram Premium |
-| `ocr_photos` | Reads text on photos with Apple Vision, locally on your Mac |
-| `read_files` | Reads the text of txt, md, csv, html, pdf, doc, docx, rtf, xlsx, pptx and image files locally on your Mac, including scanned PDFs, and saves it to `text/<id>.txt` in the chat folder |
+| `ocr_photos` | Reads text on photos: with Apple Vision on a Mac, with tesseract on Linux |
+| `read_files` | Reads the text of txt, md, csv, html, pdf, doc, docx, rtf, xlsx, pptx and image files where the server runs, including scanned PDFs, and saves it to `text/<id>.txt` in the chat folder |
 | `fetch_media` | Downloads a photo or a file up to 50 MB so the agent can look at it. Files keep their names: `<id>_<name>`. Videos and audio are not downloaded |
+| `archive_read` | Reads an archive file in parts: a month of messages or a file's text. For an agent that cannot see the server's disk |
+| `archive_grep` | Searches the saved archive, messages and file texts, for a string: up to 100 matches |
 | `describe_media` | Saves a short description of a photo or a file to the archive |
 | `fetch_large_file` | Downloads a file over 50 MB after you confirm it. A big file is downloaded over several calls |
 | `send_message` | Sends a message after you confirm it. `rich=True` sends Telegram's rich formatting: headings, tables, checklists, formulas. Needs Telegram Premium |
@@ -79,7 +82,7 @@ What each part means:
 
 | Part | Meaning |
 |---|---|
-| `[2026-10-31 14:02]` | Date and time in your Mac's time zone |
+| `[2026-10-31 14:02]` | Date and time in the time zone of the machine the server runs on; on a VPS, `TZ` from `.env` |
 | `#48213` | Message id |
 | `Я` | You ("me") |
 | `↩48213` | Reply to message 48213 |
@@ -97,7 +100,7 @@ What each part means:
 | `[файл …, с текстом]` | The full text of the file is in `text/<id>.txt` in the chat folder, not in the month file: the agent spends no tokens on it until the file is needed |
 | `[файл …, без текста]` | The file has no text |
 | `[файл …, 12 стр., …]` | PDF page count, added once the file is read |
-| `[файл …, скан, …]` | Some PDF pages were scans: their text was read with Apple Vision and may have errors |
+| `[файл …, скан, …]` | Some PDF pages were scans: their text was read with Apple Vision or tesseract and may have errors |
 | `[файл …: …]`, `[файл …, с текстом: …]` | File description saved by the agent. It does not replace the state: an unread file is still read by `read_files` |
 | `[файл …, недоступно]`, `[файл …, не читается]` | File was deleted from Telegram or is broken |
 | `[файл …, слишком большой]` | File is over 50 MB, the server does not download it |
@@ -107,7 +110,7 @@ The archive only grows: messages edited or deleted in Telegram stay as they were
 
 ## Requirements
 
-- macOS or Windows. Login, archive, search, sending, forwarding and proxy work on both; text recognition on photos and reading PDF, doc and rtf need macOS (Apple Vision, PDFKit, textutil).
+- macOS, Linux or Windows. Login, archive, search, sending, forwarding and proxy work everywhere; text recognition on photos and reading PDF, doc and rtf work on macOS (Apple Vision, PDFKit, textutil) and Linux (tesseract, pdfium, antiword — the Docker image installs them, see [Server mode](#server-mode); without Docker: `sudo apt install tesseract-ocr tesseract-ocr-rus antiword`).
 - [uv](https://docs.astral.sh/uv/). It installs Python 3.12 and all dependencies by itself, including `python-socks` for proxy connections.
 - An AI agent with MCP support, such as [Claude Code](https://claude.com/claude-code).
 - A Telegram account. Transcribing voice messages needs Telegram Premium.
@@ -303,7 +306,9 @@ In Claude Code, `.claude/settings.json` takes care of this: it allows reading, s
 
 `fetch_large_file` works the same way, through `ask`: a file over 50 MB is downloaded only if you agree. This keeps the agent from filling the disk and spending time on a file you do not need.
 
-The rule works only in the project folder. For other folders, add it to `~/.claude/settings.json` as described in step 5. In other agents, set up confirmation for `send_message` the same way.
+Claude Desktop asks for permission before every tool, reading ones included. For the reading tools, press **Always allow**; for `send_message`, `forward_messages` and `add_to_chats`, press only **Allow once**, so the app asks every time.
+
+The `.claude/settings.json` rule works only in the project folder. For other folders, add it to `~/.claude/settings.json` as described in step 5. In other agents, set up confirmation for `send_message` the same way.
 
 ## Choosing a chat
 
@@ -336,6 +341,160 @@ proxy = "socks5://127.0.0.1:1080"
 
 At startup the server writes the connection method to its log, for example: `Telegram: подключаюсь напрямую (proxy в config.toml не задан)` or `Telegram: подключаюсь через прокси socks5://127.0.0.1:1080 (из config.toml)`.
 
+## Server mode
+
+The server also runs on a Linux VPS. Then claude.ai on your phone and computer, Claude Code and other MCP clients with OAuth connect to it at an address like `https://tg.example.com/mcp`. One server serves one Telegram account. The server keeps its own archive and does not sync it with a local one.
+
+### Requirements
+
+- A VPS with Ubuntu 22.04 or later, or Debian 12, and SSH access to it. The server image takes about 700 MB; the rest of the disk goes to the archive. Memory use was not measured; 1 GB is a guideline.
+- A domain or subdomain whose DNS records you control, for example `tg.example.com`.
+- An `api_id` and `api_hash`: see [step 2 of the installation](#2-get-api_id-and-api_hash).
+- For claude.ai, a plan that allows custom connectors.
+
+Run the commands below on the server, in an SSH session.
+
+### 1. Install Docker
+
+```bash
+curl -fsSL https://get.docker.com | sh
+```
+
+This is Docker's official install script for Docker Engine and Docker Compose; details are in the [Docker documentation](https://docs.docker.com/engine/install/). If you do not work as `root`, let your user run Docker and log in over SSH again:
+
+```bash
+sudo usermod -aG docker $USER
+```
+
+Check the installation: `docker compose version` prints a version number.
+
+### 2. Point the domain at the server
+
+In your DNS panel, create an A record: the name is the subdomain, for example `tg`, the value is the server's IP address. The record starts working within minutes, sometimes hours. Check on the server:
+
+```bash
+getent hosts tg.example.com
+```
+
+The command prints the server's IP address. Until it does, no certificate can be issued for the domain.
+
+### 3. Open ports 80 and 443
+
+Caddy gets the certificate over port 80; apps connect over port 443. If `ufw` is on, run:
+
+```bash
+sudo ufw allow 80,443/tcp
+```
+
+If `ufw` is off, turn it on only after `sudo ufw allow OpenSSH`, or you lose access to the server. If your provider has its own firewall or security groups, open the ports there too.
+
+### 4. Get the project and fill in .env
+
+```bash
+git clone https://github.com/rodion1010/tg-scribe.git && cd tg-scribe
+cp .env.example .env
+nano .env
+```
+
+Fill in three lines in `.env`:
+
+- `DOMAIN`: the server's domain, for example `tg.example.com`.
+- `TGC_UID`: the output of `id -u`. The server runs as this user, and the data belongs to it.
+- `TZ`: your time zone, for example `Europe/Moscow`. Message times in the archive use it. Without this line, times are in UTC.
+
+### 5. Create the config
+
+```bash
+mkdir -p data/tgc data/archive && chmod 700 data/tgc
+nano data/tgc/config.toml
+```
+
+Paste your values:
+
+```toml
+api_id = 12345678
+api_hash = "0123456789abcdef0123456789abcdef"
+public_url = "https://tg.example.com"
+```
+
+In `public_url`, give the server's address with no path and no trailing `/`.
+
+If the server reaches Telegram only through a proxy, add a `proxy` line as in [Proxy](#proxy). The server runs in a container, so `127.0.0.1` in the proxy address is the container itself. Give a proxy on this same server as `host.docker.internal`, for example `proxy = "socks5://host.docker.internal:1080"`. The proxy must then accept connections from more than `127.0.0.1`.
+
+### 6. Build the image and set the password
+
+```bash
+docker compose build
+docker compose run --rm tg python -m tgc.server --set-password
+```
+
+Apps connect to the server with this password on its login page. The password is 12 characters or more. Only its hash goes to the config.
+
+### 7. Log in to Telegram
+
+```bash
+docker compose run --rm tg python -m tgc.login --terminal
+```
+
+A QR code appears in the terminal. Scan it in Telegram on your phone: **Settings → Devices → Link Desktop Device**. A terminal on that same phone will not do: connect to the server from a computer. If two-step verification is on, the program asks for your cloud password.
+
+After login, a session file appears in `data/tgc`. It gives full access to the account without a code or password: keep it as carefully as a password.
+
+### 8. Start and check
+
+```bash
+docker compose up -d
+docker compose ps
+```
+
+Both services, `tg` and `caddy`, are in the `running` state. Caddy gets the certificate for the domain by itself, usually within a minute. Check:
+
+```bash
+curl https://tg.example.com/.well-known/oauth-authorization-server
+```
+
+The answer is JSON with `"issuer":"https://tg.example.com"`. If you get a certificate or connection error instead, open Caddy's log: `docker compose logs caddy`. Most often the cause is in step 2 or 3.
+
+### 9. Connect an app
+
+- **claude.ai**: **Settings → Connectors → Add custom connector**, address `https://tg.example.com/mcp`. The server's login page opens. Check that the code goes to a claude.ai address and enter the password from step 6. Whether such a connector shows up in the mobile app has not been checked yet.
+- **Claude Code**: run `claude mcp add --transport http tg https://tg.example.com/mcp`, then `/mcp`, and authenticate.
+- **Other clients** that support remote MCP servers with OAuth connect at the same address.
+
+Check the connection: ask "Show my recent Telegram chats".
+
+### How it differs from the local mode
+
+- The agent reads the archive with `archive_read` and searches it with `archive_grep`: it cannot see the server's files.
+- `fetch_media` returns photos and images in the answer: up to 5 per call, up to 5 MB each. Other files the agent reads as text: `read_files`, then `archive_read`.
+- Files over 50 MB are not available: `fetch_large_file` is off in the server mode.
+- Text on photos and scans is read by tesseract. On phone photos it makes more mistakes than Apple Vision.
+
+### Confirming sends
+
+As in the local mode, you confirm sends, forwards and adding to chats: the app asks before calling `send_message`, `forward_messages` and `add_to_chats`. Do not set these tools to **Always allow**, or the agent will send without asking.
+
+| App | Asks before sending |
+|---|---|
+| Claude Desktop, local mode | yes, as before any other tool |
+| claude.ai | not checked yet |
+| Claude Code | not checked yet |
+| ChatGPT | not checked yet |
+
+### Server maintenance
+
+Run the commands in the project folder on the server.
+
+- **Disconnect every app**, for example after losing a phone: `docker compose exec tg python -m tgc.server --revoke-all`. It takes effect at once, no restart needed. Then connect the apps you need again.
+- **Change the password**: run `--set-password` from step 6 again, then `docker compose restart tg`.
+- **Lift the login lockout.** After 5 wrong passwords the login page closes for 15 minutes for everyone. A stranger can use this to keep you from connecting a new app. Connected apps keep working. To lift it sooner, run `docker compose restart tg`.
+- **Wait out a flood of logins.** The server keeps at most 100 waiting logins and pushes out the oldest. During a flood of other people's requests, your login can vanish while you type the password. Wait it out or block the sender's address in your firewall.
+- **Back up**: copy the `data/` folder. `data/tgc` holds the Telegram session with full access to the account: keep copies as carefully.
+- **Restore from a backup**: stop the server, put `data/` back, restore the owner with `sudo chown -R $(id -u):$(id -g) data`, and start the server.
+- **Update**: `git pull && docker compose up -d --build`.
+- **Read the log**: `docker compose logs -f tg`.
+- **Stop**: `docker compose down`. The data in `data/` stays.
+
 ## Limits and risks
 
 - **Telegram limits.** If Telegram asks to wait longer than 30 seconds, the server stops and says how long to wait. It never waits longer than 30 seconds itself, so the call does not time out.
@@ -352,12 +511,15 @@ Run the tests:
 uv run pytest
 ```
 
-The code has four modules:
+Tests in the Docker image, with the Linux tools required: `docker build --target test .`
+
+The code has five modules:
 
 - `tgc/client.py`: Telegram connection and chat lookup;
 - `tgc/archive.py`: archive format, sync, transcription and text recognition;
 - `tgc/server.py`: MCP tools and instructions for the agent;
-- `tgc/login.py`: account login.
+- `tgc/login.py`: account login;
+- `tgc/oauth.py`: OAuth login for the server mode.
 
 ## License
 
