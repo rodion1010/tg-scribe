@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from telethon.tl.types import (
     Chat, DialogFilter, DialogFilterDefault, Document, DocumentAttributeFilename, InputPeerChat, Message, MessageMediaDocument,
-    PeerUser, TextWithEntities, UpdateShortSentMessage, User,
+    DraftMessage, PeerUser, TextWithEntities, UpdateShortSentMessage, User,
 )
 from telethon.utils import get_peer_id
 
@@ -173,3 +173,33 @@ def test_send_message_rich_sends_markdown_to_server(monkeypatch):
     req = sent[0]
     assert req.message == "" and req.rich_message.markdown.startswith("| a | b |") and req.reply_to.reply_to_msg_id == 7
     assert "#10" in out
+
+
+def draft_client(draft, saved):
+    class Client:
+        async def get_input_entity(self, entity):
+            return InputPeerChat(5)
+
+        async def _parse_message_text(self, text, mode):
+            return text, []
+
+        async def __call__(self, request):
+            if type(request).__name__ == "GetPeerDialogsRequest":
+                return SimpleNamespace(dialogs=[SimpleNamespace(draft=draft)])
+            saved.append(request)
+            return True
+    return Client()
+
+
+def test_save_draft_keeps_the_users_own_draft(monkeypatch):
+    """A draft the user typed by hand is never replaced silently; with overwrite=True it is."""
+    saved = []
+    fake_telegram(monkeypatch, draft_client(DraftMessage("мой текст", None), saved))
+    try:
+        asyncio.run(server.save_draft("Иван", "новый"))
+        raise AssertionError("must refuse")
+    except server.ToolError as e:
+        assert "мой текст" in str(e)
+    assert saved == []
+    asyncio.run(server.save_draft("Иван", "новый", reply_to=7, overwrite=True))
+    assert saved[0].message == "новый" and saved[0].reply_to.reply_to_msg_id == 7
