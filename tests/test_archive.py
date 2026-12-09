@@ -409,3 +409,33 @@ def test_sync_does_not_count_big_file_as_read(tmp_path):
     out = asyncio.run(sync_chat(chat, user, root=tmp_path))
     assert "файлов прочитано 1" in out and chat.downloads == 1  # a.txt only
     assert pending_ids(chat_dir(tmp_path, 1, "Иван"), "файл") == [4]  # over 10 MB: left for read_files
+
+
+
+def test_rich_message_is_archived_as_markdown():
+    """A rich message has no plain text: without this its line in the archive is empty."""
+    from datetime import datetime, timezone
+    from telethon.tl.types import (
+        Message, PageBlockHeading2, PageBlockList, PageBlockParagraph, PageBlockTable, PageListItemText, PageTableCell,
+        PageTableRow, PeerUser, RichMessage, TextBold, TextConcat, TextEmpty, TextPlain, TextUrl,
+    )
+    from tgc.archive import describe
+
+    def cell(x):
+        return PageTableCell(text=TextPlain(x))
+
+    rich = RichMessage(blocks=[
+        PageBlockHeading2(TextPlain("Итоги")),
+        PageBlockTable(title=TextEmpty(), rows=[PageTableRow([cell("Сервис"), cell("Доля")]), PageTableRow([cell("a|b"), cell("34%")])]),
+        PageBlockList([PageListItemText(TextPlain("готово"), checkbox=True, checked=True), PageListItemText(TextPlain("нет"), checkbox=True)]),
+        PageBlockParagraph(TextConcat([TextBold(TextPlain("жирно")), TextPlain(" и "), TextUrl(TextPlain("ссылка"), "https://x.ru", 0)])),
+    ], photos=[], documents=[], part=True)
+    msg = Message(5, PeerUser(1), datetime(2026, 12, 9, tzinfo=timezone.utc), "", out=True, rich_message=rich)
+    lines = describe(msg).splitlines()
+    assert lines[0].endswith("Я: ## Итоги")
+    assert lines[1:] == [
+        "  | Сервис | Доля |", "  |---|---|", "  | a\\|b | 34% |",
+        "  - [x] готово", "  - [ ] нет",
+        "  **жирно** и [ссылка](https://x.ru)",
+        "  [сообщение обрезано Telegram]",
+    ]
