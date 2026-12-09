@@ -241,7 +241,9 @@ async def describe_media(chat: str, id: int, text: str, topic: str | None = None
 
 @mcp.tool()
 async def send_message(chat: str, text: str, reply_to: int | None = None) -> str:
-    """Отправляет сообщение от имени пользователя. Только после того, как пользователь увидел текст."""
+    """Отправляет сообщение от имени пользователя. Только после того, как пользователь увидел текст.
+    text разбирается как markdown Telethon: [текст](url) — ссылка, **жирный**, __курсив__, `код`.
+    Эти символы в обычном тексте тоже сработают как разметка."""
     async with telegram() as client:
         entity = await resolve(client, chat)
         msg = await client.send_message(entity, text, reply_to=reply_to)
