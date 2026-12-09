@@ -34,7 +34,8 @@ The server runs on your machine and connects to Telegram as you, over the offici
 | `fetch_media` | Downloads a photo or a file up to 50 MB so the agent can look at it. Files keep their names: `<id>_<name>`. Videos and audio are not downloaded |
 | `describe_media` | Saves a short description of a photo or a file to the archive |
 | `fetch_large_file` | Downloads a file over 50 MB after you confirm it. A big file is downloaded over several calls |
-| `send_message` | Sends a message after you confirm it |
+| `send_message` | Sends a message after you confirm it. `rich=True` sends Telegram's rich formatting: headings, tables, checklists, formulas. Needs Telegram Premium |
+| `save_draft` | Puts the text into the chat's input field without sending it, so you edit and send it yourself in Telegram. Does not replace a draft that is already there |
 | `forward_messages` | Forwards messages to another chat after you confirm it |
 | `add_to_chats` | Adds one person to several groups after you confirm it. In old basic groups the person sees the last 100 messages. Waits 10 seconds between groups. Says where it failed and why: no admin rights, or the person does not allow being added |
 
@@ -208,6 +209,7 @@ The project's `.claude/settings.json` rules that ask before sending and before d
 ```json
 {
   "permissions": {
+    "allow": ["mcp__tg__save_draft"],
     "ask": ["mcp__tg__send_message", "mcp__tg__forward_messages", "mcp__tg__add_to_chats", "mcp__tg__fetch_large_file"]
   }
 }
